@@ -110,6 +110,9 @@ const SCREEN_MARGIN: f32 = 24.0;
 /// events, so the knob is redrawn only when no input is waiting. While input
 /// keeps coming, it is still redrawn at least this often.
 const MAX_REPAINT_GAP: Duration = Duration::from_millis(33);
+/// Touchpads report over 100 times a second; redrawing more often than this
+/// only takes processor time from the game.
+const MIN_REPAINT_GAP: Duration = Duration::from_millis(16);
 
 thread_local! {
     /// Everything the window procedure needs. Only touched on the window's
@@ -143,6 +146,7 @@ pub fn run(options: Options, settings: StickSettings) -> Result<(), Error> {
         failsafe: Failsafe::start(),
         telemetry: None,
         stale_since: None,
+        painted: Instant::now(),
         watchdog,
         watchdog_restarts: 0,
         options,
@@ -245,6 +249,7 @@ struct State {
     game: Option<HWND>,
     /// When the knob on screen stopped matching the stick; `None`: it matches.
     stale_since: Option<Instant>,
+    painted: Instant,
     opacity: Opacity,
     /// The last place the window was seen while not minimized.
     position: Option<(i32, i32)>,
@@ -547,6 +552,10 @@ impl State {
                 }
             }
         }
+        // The finger's last movement, when it came too soon after a redraw.
+        if self.stale_since.is_some() {
+            self.repaint();
+        }
         if self.failsafe.allows_lock() {
             self.cage_cursor();
         } else {
@@ -567,6 +576,7 @@ impl State {
             None => self.touchpad_input(input),
         };
         if let Some(stale_since) = self.stale_since
+            && self.painted.elapsed() >= MIN_REPAINT_GAP
             && (!touchpad::input_waiting() || stale_since.elapsed() >= MAX_REPAINT_GAP)
         {
             let (paint, present) = self.repaint();
@@ -640,6 +650,7 @@ impl State {
     fn repaint_at(&mut self, at: Option<POINT>) -> (Duration, Duration) {
         let started = Instant::now();
         self.stale_since = None;
+        self.painted = started;
         let (mode, knob) = (self.model.mode(), self.model.knob());
         self.painter.paint(&mut self.surface.canvas(), mode, knob);
         let painted = Instant::now();
