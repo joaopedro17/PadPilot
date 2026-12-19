@@ -1,10 +1,12 @@
 //! Starts the watchdog process and keeps it informed.
 
 use std::io::Write;
+use std::os::windows::io::AsRawHandle;
 use std::process::{Child, ChildStdin};
 
 use padpilot_core::watchdog::Message;
 use tracing::info;
+use windows::Win32::Foundation::HANDLE;
 
 use crate::error::Error;
 
@@ -20,6 +22,7 @@ impl Watchdog {
     pub fn start() -> Result<Self, Error> {
         let (child, pipe) = super::helper::start(EXE, &[&std::process::id().to_string()])?;
         info!(target: "watchdog", pid = child.id(), "watchdog started");
+        super::priority::raise(HANDLE(child.as_raw_handle()), "watchdog");
         Ok(Self { child, pipe })
     }
 

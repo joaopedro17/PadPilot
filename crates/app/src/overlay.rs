@@ -10,6 +10,7 @@
 mod failsafe;
 mod focus;
 mod helper;
+mod priority;
 mod pulse;
 mod settings;
 mod surface;
@@ -35,6 +36,7 @@ use windows::Win32::Graphics::Gdi::{
     MonitorFromWindow,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::GetCurrentProcess;
 use windows::Win32::UI::Accessibility::HWINEVENTHOOK;
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow, SetProcessDpiAwarenessContext,
@@ -126,6 +128,8 @@ pub fn run(options: Options, settings: StickSettings) -> Result<(), Error> {
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     failsafe::release_cursor_on_panic();
 
+    // SAFETY: a plain call; the handle always means this process.
+    priority::raise(unsafe { GetCurrentProcess() }, "padpilot");
     let watchdog = start_watchdog();
     let pad = controller::connect()?;
     let saved = window_state::load();
