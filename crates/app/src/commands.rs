@@ -10,6 +10,7 @@ use std::time::Duration;
 use padpilot_core::gamepad::{GamepadState, racing_state};
 use padpilot_core::stick::{Contact, Deflection, Stick, StickSettings};
 use tracing::{Level, debug, error, info, trace};
+use windows::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
 
 use crate::controller::{self, VirtualController};
 use crate::error::Error;
@@ -85,7 +86,17 @@ impl Command {
     }
 }
 
+/// The test commands print to the console they were started from.
+fn print_to_parent_console() {
+    // SAFETY: a plain call. It fails harmlessly when there is no console.
+    let _ = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
+}
+
 pub fn run(args: impl Iterator<Item = String>) -> ExitCode {
+    let mut args = args.peekable();
+    if args.peek().is_some() {
+        print_to_parent_console();
+    }
     let Some(command) = Command::parse(args) else {
         eprintln!("{USAGE}");
         return ExitCode::FAILURE;

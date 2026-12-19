@@ -1,9 +1,8 @@
 //! PadPilot settings window. Every change is written to `config.toml` at
 //! once, and the joystick picks it up while it runs.
 //!
-//! The joystick starts it with `--hidden` when it starts, and shows it when
-//! its Settings button is clicked, so it appears at once. Started without
-//! arguments, it simply opens.
+//! The joystick starts it with `--from-joystick` when its Settings button is
+//! clicked; it then also closes with the joystick.
 
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
@@ -14,7 +13,7 @@ use std::process::ExitCode;
 
 fn main() -> ExitCode {
     #[cfg(windows)]
-    return window::run(std::env::args().any(|arg| arg == "--hidden"));
+    return window::run(std::env::args().any(|arg| arg == "--from-joystick"));
 
     #[cfg(not(windows))]
     {

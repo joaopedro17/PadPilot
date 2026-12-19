@@ -8,8 +8,7 @@ use crate::stick::{
     DEFAULT_DEAD_ZONE, DEFAULT_FULL_TRAVEL, LiftBehavior, SettingsError, StickSettings,
 };
 
-/// Sent by the joystick to the settings window, which waits hidden in the
-/// background so it appears at once.
+/// Sent by the joystick to the open settings window: come to the front.
 pub const SHOW_SETTINGS: u8 = b's';
 
 /// Written for new users. Must hold exactly the defaults.

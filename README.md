@@ -75,7 +75,8 @@ A locked cursor or a stuck throttle with no way out would be the worst failure, 
 - **Right-click** always leaves joystick mode.
 - Joystick mode also ends by itself when **the game closes or another window comes to the
   front** (for example the Windows key). The controller returns to neutral.
-- A **watchdog** runs next to PadPilot. If PadPilot stops responding for a second, the
+- A **watchdog** runs next to PadPilot. If PadPilot stops responding for a second (or
+  does not finish starting within 20 seconds), the
   watchdog frees the cursor and closes it, which unplugs the virtual controller, so the
   car stops. It then tells you what happened. If the watchdog cannot run, joystick mode
   switches itself off after 60 seconds instead.

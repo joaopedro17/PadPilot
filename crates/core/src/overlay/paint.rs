@@ -359,7 +359,7 @@ impl Scene {
     fn base(&self, (x, y): (f32, f32)) -> (Pixel, Under) {
         let mut pixel = Pixel::default();
         let (dx, dy) = (x - self.center.0, y - self.center.1);
-        let distance = dx.hypot(dy);
+        let distance = length(dx, dy);
         let base = coverage(distance - self.radius);
         if base == 0.0 {
             return (self.grip((x, y)), Under::default());
@@ -383,13 +383,18 @@ impl Scene {
         }
         let knob_radius = KNOB_RADIUS * self.radius;
         let (kx, ky) = (x - self.knob.0, y - self.knob.1);
-        let from_knob = kx.hypot(ky);
+        let from_knob = length(kx, ky);
 
         // Soft shadow the knob casts on the well, a little below it.
         let shadow_reach = 0.3 * knob_radius;
-        let from_shadow = kx.hypot(ky - 0.12 * knob_radius) - knob_radius;
+        let from_shadow = length(kx, ky - 0.12 * knob_radius) - knob_radius;
         let shadow = (1.0 - from_shadow / shadow_reach).clamp(0.0, 1.0);
         pixel.cover([0.0; 3], 0.55 * shadow * shadow * (1.0 - in_groove) * base);
+
+        let knob = coverage(from_knob - knob_radius) * base;
+        if knob == 0.0 {
+            return;
+        }
 
         // Knob: a raised rim around a concave, finely ridged face. Being
         // concave, the face is brighter towards its lower edge.
@@ -399,18 +404,21 @@ impl Scene {
         let face = [face_light, face_light, face_light * 1.07];
         let rim = shade(KNOB_RIM, 1.0 - 0.35 * ky / from_knob.max(1.0));
         let on_rim = 1.0 - coverage(from_knob - KNOB_FACE * knob_radius);
-        pixel.cover(
-            mix(face, rim, on_rim),
-            coverage(from_knob - knob_radius) * base,
-        );
+        pixel.cover(mix(face, rim, on_rim), knob);
     }
+}
+
+/// `f32::hypot` also guards against huge numbers, which takes much longer and
+/// never happens here.
+fn length(x: f32, y: f32) -> f32 {
+    (x * x + y * y).sqrt()
 }
 
 /// Distance to a box with rounded corners, centered on the origin.
 fn rounded_box(x: f32, y: f32, half_width: f32, half_height: f32, corner: f32) -> f32 {
     let qx = x.abs() - (half_width - corner);
     let qy = y.abs() - (half_height - corner);
-    qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - corner
+    length(qx.max(0.0), qy.max(0.0)) + qx.max(qy).min(0.0) - corner
 }
 
 /// Distance to a line segment with round ends.
@@ -418,7 +426,7 @@ fn stroke((x, y): (f32, f32), from: (f32, f32), to: (f32, f32), half_width: f32)
     let (px, py) = (x - from.0, y - from.1);
     let (sx, sy) = (to.0 - from.0, to.1 - from.1);
     let along = ((px * sx + py * sy) / (sx * sx + sy * sy)).clamp(0.0, 1.0);
-    (px - sx * along).hypot(py - sy * along) - half_width
+    length(px - sx * along, py - sy * along) - half_width
 }
 
 /// Distance to a button's icon, in a 32-unit square centered on the origin.
@@ -434,13 +442,13 @@ fn icon_distance(button: Button, x: f32, y: f32) -> f32 {
         Button::Minimize => stroke(at, (-5.0, 0.0), (5.0, 0.0), 0.75),
         // A circle, half filled.
         Button::Opacity => {
-            let from_edge = x.hypot(y) - 5.5;
+            let from_edge = length(x, y) - 5.5;
             (from_edge.abs() - 0.75).min(from_edge.max(-x))
         }
         // Two sliders.
         Button::Settings => stroke(at, (-5.5, -3.0), (5.5, -3.0), 0.6)
             .min(stroke(at, (-5.5, 3.0), (5.5, 3.0), 0.6))
-            .min((x + 2.0).hypot(y + 3.0) - 2.2)
-            .min((x - 2.0).hypot(y - 3.0) - 2.2),
+            .min(length(x + 2.0, y + 3.0) - 2.2)
+            .min(length(x - 2.0, y - 3.0) - 2.2),
     }
 }

@@ -1,5 +1,5 @@
 use padpilot_core::overlay::model::Mode;
-use padpilot_core::watchdog::{Action, Heard, Message, Watch};
+use padpilot_core::watchdog::{Action, Heard, Message, SILENCE_LIMIT, STARTUP_LIMIT, Watch};
 
 fn beat(mode: Mode) -> Heard {
     Heard::Message(Message::Beat(mode))
@@ -70,4 +70,23 @@ fn messages_survive_the_trip_through_one_byte() {
     .map(Message::byte);
     assert!(bytes[0] != bytes[1] && bytes[1] != bytes[2] && bytes[0] != bytes[2]);
     assert_eq!(Message::from_byte(b'?'), None);
+}
+
+#[test]
+fn a_slow_start_gets_more_time_than_a_running_app() {
+    // Seen on a real machine: over a second before the first heartbeat.
+    assert!(STARTUP_LIMIT >= 10 * SILENCE_LIMIT);
+    let mut watch = Watch::default();
+    assert_eq!(watch.patience(), STARTUP_LIMIT);
+    watch.hear(beat(Mode::Normal));
+    assert_eq!(watch.patience(), SILENCE_LIMIT);
+    watch.hear(beat(Mode::Joystick));
+    assert_eq!(watch.patience(), SILENCE_LIMIT);
+}
+
+#[test]
+fn an_app_closing_before_its_first_heartbeat_gets_no_extra_time() {
+    let mut watch = Watch::default();
+    watch.hear(Heard::Message(Message::Goodbye));
+    assert_eq!(watch.patience(), SILENCE_LIMIT);
 }

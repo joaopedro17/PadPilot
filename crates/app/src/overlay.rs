@@ -10,6 +10,8 @@
 mod failsafe;
 mod focus;
 mod helper;
+mod priority;
+mod pulse;
 mod settings;
 mod surface;
 mod telemetry;
@@ -34,6 +36,7 @@ use windows::Win32::Graphics::Gdi::{
     MonitorFromWindow,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::GetCurrentProcess;
 use windows::Win32::UI::Accessibility::HWINEVENTHOOK;
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow, SetProcessDpiAwarenessContext,
@@ -59,6 +62,7 @@ use crate::error::Error;
 use crate::{config, touchpad, window_state};
 use failsafe::Failsafe;
 use focus::FocusHook;
+use pulse::Pulse;
 use settings::SettingsWindow;
 use surface::Surface;
 use telemetry::{Telemetry, Timing};
@@ -89,7 +93,9 @@ pub struct Options {
 /// another window comes to the front), so it is applied again this often.
 const CAGE_TIMER: usize = 1;
 const HEARTBEAT_TIMER: usize = 2;
-const CAGE_EVERY_MS: u32 = 100;
+/// Handling one input event longer than this is logged.
+const SLOW_INPUT: Duration = Duration::from_millis(100);
+const CAGE_EVERY: Duration = Duration::from_millis(100);
 /// While the resize handle is held, the cursor is followed this often. A
 /// window that never takes focus cannot capture the mouse, so it is polled.
 const RESIZE_TIMER: usize = 3;
@@ -106,6 +112,9 @@ const SCREEN_MARGIN: f32 = 24.0;
 /// events, so the knob is redrawn only when no input is waiting. While input
 /// keeps coming, it is still redrawn at least this often.
 const MAX_REPAINT_GAP: Duration = Duration::from_millis(33);
+/// Touchpads report over 100 times a second; redrawing more often than this
+/// only takes processor time from the game.
+const MIN_REPAINT_GAP: Duration = Duration::from_millis(16);
 
 thread_local! {
     /// Everything the window procedure needs. Only touched on the window's
@@ -119,6 +128,8 @@ pub fn run(options: Options, settings: StickSettings) -> Result<(), Error> {
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     failsafe::release_cursor_on_panic();
 
+    // SAFETY: a plain call; the handle always means this process.
+    priority::raise(unsafe { GetCurrentProcess() }, "padpilot");
     let watchdog = start_watchdog();
     let pad = controller::connect()?;
     let saved = window_state::load();
@@ -128,6 +139,8 @@ pub fn run(options: Options, settings: StickSettings) -> Result<(), Error> {
     let layout = Layout::new(saved.joystick_side, scale);
     let mut state = State {
         window,
+        ticked: Instant::now(),
+        caged: Instant::now(),
         model: Overlay::new(settings),
         layout,
         surface: Surface::new(layout.width(), layout.height())?,
@@ -137,6 +150,7 @@ pub fn run(options: Options, settings: StickSettings) -> Result<(), Error> {
         failsafe: Failsafe::start(),
         telemetry: None,
         stale_since: None,
+        painted: Instant::now(),
         watchdog,
         watchdog_restarts: 0,
         options,
@@ -147,10 +161,11 @@ pub fn run(options: Options, settings: StickSettings) -> Result<(), Error> {
         resizing: None,
         unsaved_since: None,
         config: config::Watch::new(),
-        settings_window: SettingsWindow::start()
-            .inspect_err(|err| warn!(target: "overlay", "{err}"))
-            .ok(),
+        settings_window: SettingsWindow::new(),
+        // Last: it expects heartbeats from here on.
+        pulse: Pulse::start(),
     };
+    let pulse = state.pulse.clone();
     if options.telemetry {
         let telemetry = Telemetry::start(window)?;
         info!(target: "telemetry", path = %telemetry.path().display(), "recording");
@@ -166,7 +181,7 @@ pub fn run(options: Options, settings: StickSettings) -> Result<(), Error> {
         "window created"
     );
     state.repaint();
-    state.heartbeat();
+    // The first heartbeat comes from the timer, once everything is ready.
     STATE.set(Some(state));
     let _focus_hook = FocusHook::install(Some(focus_changed));
     // SAFETY: a plain call on a window this thread owns.
@@ -187,7 +202,10 @@ pub fn run(options: Options, settings: StickSettings) -> Result<(), Error> {
         let _ = ShowWindow(window, SW_SHOWNOACTIVATE);
         let mut message = MSG::default();
         while GetMessageW(&mut message, None, 0, 0).0 > 0 {
-            DispatchMessageW(&message);
+            pulse.handling(message.message, || {
+                DispatchMessageW(&message);
+            });
+            with_state(State::catch_up);
         }
     }
 
@@ -214,6 +232,10 @@ pub fn run(options: Options, settings: StickSettings) -> Result<(), Error> {
 
 struct State {
     window: HWND,
+    /// When [`State::tick`] and [`State::cage_tick`] last ran.
+    ticked: Instant,
+    caged: Instant,
+    pulse: Pulse,
     model: Overlay,
     layout: Layout,
     surface: Surface,
@@ -231,6 +253,7 @@ struct State {
     game: Option<HWND>,
     /// When the knob on screen stopped matching the stick; `None`: it matches.
     stale_since: Option<Instant>,
+    painted: Instant,
     opacity: Opacity,
     /// The last place the window was seen while not minimized.
     position: Option<(i32, i32)>,
@@ -241,8 +264,7 @@ struct State {
     /// that is not saved yet.
     unsaved_since: Option<Instant>,
     config: config::Watch,
-    /// Waits hidden until the Settings button is clicked.
-    settings_window: Option<SettingsWindow>,
+    settings_window: SettingsWindow,
 }
 
 impl State {
@@ -270,7 +292,7 @@ impl State {
         }
         let command = self.model.left_click(self.layout.region_at(x, y));
         if command == Some(Command::Settings) {
-            self.open_settings();
+            self.settings_window.open();
             return None;
         }
         if command == Some(Command::Opacity) {
@@ -281,23 +303,6 @@ impl State {
             return None;
         }
         command
-    }
-
-    /// Shows the waiting settings window; if it is gone, starts a new one.
-    fn open_settings(&mut self) {
-        if let Some(window) = &mut self.settings_window {
-            match window.show() {
-                Ok(()) => {
-                    info!(target: "overlay", "settings window shown");
-                    return;
-                }
-                Err(err) => warn!(target: "overlay", "{err}; starting it again"),
-            }
-        }
-        self.settings_window = SettingsWindow::start()
-            .and_then(|mut window| window.show().map(|()| window))
-            .inspect_err(|err| error!(target: "overlay", "cannot open the settings window: {err}"))
-            .ok();
     }
 
     /// Pressing the handle starts resizing; the resize timer takes over.
@@ -397,8 +402,21 @@ impl State {
         self.unsaved_since = Some(Instant::now());
     }
 
+    /// Runs after every window message. Windows holds timers back while other
+    /// messages are waiting, and touchpad input can keep them waiting for
+    /// seconds on a busy computer, so overdue timer work is done here.
+    fn catch_up(&mut self) {
+        if self.ticked.elapsed() >= HEARTBEAT_EVERY {
+            self.tick();
+        }
+        if self.model.mode() == Mode::Joystick && self.caged.elapsed() >= CAGE_EVERY {
+            self.cage_tick();
+        }
+    }
+
     /// Runs on the heartbeat timer.
     fn tick(&mut self) {
+        self.ticked = Instant::now();
         self.heartbeat();
         if let Some(config) = self.config.changed() {
             self.model.set_settings(config.stick);
@@ -436,7 +454,14 @@ impl State {
                 self.failsafe.arm(self.joystick_limit());
                 self.cage_cursor();
                 // SAFETY: a plain call on a window this thread owns.
-                unsafe { SetTimer(Some(self.window), CAGE_TIMER, CAGE_EVERY_MS, None) };
+                unsafe {
+                    SetTimer(
+                        Some(self.window),
+                        CAGE_TIMER,
+                        CAGE_EVERY.as_millis() as u32,
+                        None,
+                    )
+                };
             }
             Mode::Normal => {
                 self.joystick_since = None;
@@ -471,6 +496,7 @@ impl State {
     /// Tells the watchdog this thread is alive. If the watchdog is gone,
     /// starts a new one, and failing that, joystick mode gets a time limit.
     fn heartbeat(&mut self) {
+        self.pulse.beat();
         let message = Message::Beat(self.model.mode());
         let Some(watchdog) = &mut self.watchdog else {
             return;
@@ -512,6 +538,7 @@ impl State {
     }
 
     fn cage_tick(&mut self) {
+        self.caged = Instant::now();
         if let (Some(after), Some(since)) = (self.options.freeze_after, self.joystick_since)
             && since.elapsed() >= after
         {
@@ -529,6 +556,10 @@ impl State {
                 }
             }
         }
+        // The finger's last movement, when it came too soon after a redraw.
+        if self.stale_since.is_some() {
+            self.repaint();
+        }
         if self.failsafe.allows_lock() {
             self.cage_cursor();
         } else {
@@ -539,6 +570,7 @@ impl State {
     /// The controller is updated at once for every event; the knob is
     /// redrawn once the waiting input is handled.
     fn raw_input(&mut self, input: HRAWINPUT) {
+        let started = Instant::now();
         let mouse = self
             .telemetry
             .as_ref()
@@ -548,11 +580,15 @@ impl State {
             None => self.touchpad_input(input),
         };
         if let Some(stale_since) = self.stale_since
+            && self.painted.elapsed() >= MIN_REPAINT_GAP
             && (!touchpad::input_waiting() || stale_since.elapsed() >= MAX_REPAINT_GAP)
         {
             let (paint, present) = self.repaint();
             timing.paint = Some(paint);
             timing.present = Some(present);
+        }
+        if started.elapsed() >= SLOW_INPUT {
+            warn!(target: "overlay", ?timing, "slow input event");
         }
         if let Some(telemetry) = &mut self.telemetry {
             let (mode, knob) = (self.model.mode(), self.model.knob());
@@ -618,6 +654,7 @@ impl State {
     fn repaint_at(&mut self, at: Option<POINT>) -> (Duration, Duration) {
         let started = Instant::now();
         self.stale_since = None;
+        self.painted = started;
         let (mode, knob) = (self.model.mode(), self.model.knob());
         self.painter.paint(&mut self.surface.canvas(), mode, knob);
         let painted = Instant::now();

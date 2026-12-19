@@ -11,6 +11,9 @@ use crate::overlay::model::Mode;
 pub const HEARTBEAT_EVERY: Duration = Duration::from_millis(100);
 /// No message for this long means the main app is stuck.
 pub const SILENCE_LIMIT: Duration = Duration::from_millis(1000);
+/// The same until the first heartbeat. Starting can take long on a busy
+/// computer, and the cursor cannot be locked yet.
+pub const STARTUP_LIMIT: Duration = Duration::from_secs(20);
 
 const BEAT_NORMAL: u8 = b'n';
 const BEAT_JOYSTICK: u8 = b'j';
@@ -48,7 +51,7 @@ pub enum Heard {
     Message(Message),
     /// The pipe closed: the main app has ended.
     Closed,
-    /// Nothing for [`SILENCE_LIMIT`].
+    /// Nothing for as long as [`Watch::patience`] allows.
     Silence,
 }
 
@@ -72,6 +75,15 @@ pub struct Watch {
 }
 
 impl Watch {
+    /// How long to wait for the next message before it counts as silence.
+    pub fn patience(&self) -> Duration {
+        if self.mode.is_none() && !self.closing {
+            STARTUP_LIMIT
+        } else {
+            SILENCE_LIMIT
+        }
+    }
+
     pub fn hear(&mut self, heard: Heard) -> Action {
         let mode = self.mode.unwrap_or(Mode::Normal);
         match heard {

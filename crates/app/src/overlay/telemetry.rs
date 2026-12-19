@@ -28,7 +28,7 @@ const HEADER: &str = "t_ms,kind,mode,queue_ms,backlog,finger_x_mm,finger_y_mm,kn
 mouse_dx,mouse_dy,cursor_x,cursor_y,read_ms,send_ms,paint_ms,present_ms";
 
 /// How long each stage of handling one touchpad event took.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct Timing {
     pub read: Duration,
     pub send: Option<Duration>,

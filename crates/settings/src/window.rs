@@ -5,7 +5,6 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, FontId, RichText, TextStyle, Vec2};
@@ -18,28 +17,16 @@ use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, GetWindowRect, HWND_TOP, SW_HIDE, SWP_NOSIZE, SWP_SHOWWINDOW,
-    SetForegroundWindow, SetWindowPos, ShowWindow,
+    GetCursorPos, GetWindowRect, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos,
 };
 
 /// Changes are written once the slider has rested this long.
 const SAVE_AFTER: Duration = Duration::from_millis(300);
 const TRAVEL_MM: std::ops::RangeInclusive<f32> = 3.0..=30.0;
 const WINDOW_SIZE: [f32; 2] = [460.0, 640.0];
-/// eframe shows the window after its first frame whatever it was asked, so
-/// a window that must wait hidden starts out here, where nobody sees it.
-const OFF_SCREEN: [f32; 2] = [-32000.0, -32000.0];
 const DEAD_ZONE_PERCENT: std::ops::RangeInclusive<f32> = 0.0..=30.0;
 
-/// What the joystick asked for, from the thread that listens to it.
-#[derive(Default)]
-struct Requests {
-    show: AtomicBool,
-    /// The joystick closed: time to go.
-    quit: AtomicBool,
-}
-
-pub fn run(hidden: bool) -> ExitCode {
+pub fn run(from_joystick: bool) -> ExitCode {
     // Never returns normally: see the end.
     let logs = padpilot_logging::logs_dir();
     let Ok(log_guard) = padpilot_logging::init(&logs, "settings", Level::INFO) else {
@@ -47,7 +34,7 @@ pub fn run(hidden: bool) -> ExitCode {
     };
     let path = padpilot_logging::config_path();
     let (config, problem) = read(&path);
-    info!(target: "settings", path = %path.display(), ?config, ?problem, hidden, "settings window started");
+    info!(target: "settings", path = %path.display(), ?config, ?problem, from_joystick, "settings window started");
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -55,12 +42,8 @@ pub fn run(hidden: bool) -> ExitCode {
             .with_inner_size(WINDOW_SIZE)
             .with_resizable(false)
             .with_maximize_button(false)
-            .with_visible(!hidden)
-            // Waiting hidden must never take focus from the game.
-            .with_active(!hidden)
-            .with_icon(icon())
-            .with_position(if hidden { OFF_SCREEN } else { [0.0, 0.0] }),
-        centered: !hidden,
+            .with_icon(icon()),
+        centered: true,
         ..Default::default()
     };
     let window = SettingsWindow {
@@ -69,24 +52,15 @@ pub fn run(hidden: bool) -> ExitCode {
         config,
         problem,
         unsaved_since: None,
-        requests: hidden.then(|| Arc::new(Requests::default())),
-        quitting: false,
-        frames_until_hidden: if hidden { 2 } else { 0 },
-        native: None,
     };
     let result = eframe::run_native(
         "PadPilot settings",
         options,
         Box::new(|creation| {
-            let mut window = window;
             large_style(&creation.egui_ctx);
-            if let Some(requests) = &window.requests {
-                window.native = native_window(creation);
-                listen(
-                    Arc::clone(requests),
-                    creation.egui_ctx.clone(),
-                    window.native,
-                );
+            center_on_cursor_screen(creation);
+            if from_joystick {
+                listen(creation.egui_ctx.clone());
             }
             Ok(Box::new(window))
         }),
@@ -114,52 +88,38 @@ struct SettingsWindow {
     /// What was wrong with the file when the window opened.
     problem: Option<String>,
     unsaved_since: Option<Instant>,
-    /// Set when started hidden by the joystick.
-    requests: Option<Arc<Requests>>,
-    quitting: bool,
-    /// Counts down the first frames, after which eframe has shown the window
-    /// (off screen) and it can be hidden for real.
-    frames_until_hidden: u8,
-    /// The Windows handle, which the listening thread shows the window with.
-    native: Option<isize>,
 }
 
-/// The window's Windows handle, as a number so it can go to another thread.
-fn native_window(creation: &eframe::CreationContext<'_>) -> Option<isize> {
-    match creation.window_handle().map(|handle| handle.as_raw()) {
-        Ok(RawWindowHandle::Win32(handle)) => Some(handle.hwnd.get()),
-        _ => {
-            warn!(target: "settings", "no window handle; showing goes through eframe");
-            None
-        }
-    }
-}
-
-/// Reads the joystick's requests on a separate thread and wakes the window.
-/// A hidden eframe window reacts slowly, so the window is shown from here,
-/// straight through Windows; eframe then paints it.
-fn listen(requests: Arc<Requests>, ctx: egui::Context, native: Option<isize>) {
+/// Follows the joystick on a separate thread: comes to the front when asked,
+/// and closes when the joystick ends.
+fn listen(ctx: egui::Context) {
     std::thread::spawn(move || {
         for byte in std::io::stdin().lock().bytes() {
             match byte {
                 Ok(SHOW_SETTINGS) => {
-                    if let Some(window) = native {
-                        show_centered(HWND(window as *mut _));
-                    }
-                    requests.show.store(true, Ordering::SeqCst);
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                    ctx.request_repaint();
+                    info!(target: "settings", "brought to the front");
                 }
                 Ok(_) => continue,
                 Err(_) => break,
             }
-            ctx.request_repaint();
         }
-        requests.quit.store(true, Ordering::SeqCst);
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         ctx.request_repaint();
     });
 }
 
-/// Shows the window in the middle of the screen the cursor is on, in front.
-fn show_centered(window: HWND) {
+/// Moves the window, not visible yet, to the middle of the screen the cursor
+/// is on. Without a handle it stays in the middle of the main screen.
+fn center_on_cursor_screen(creation: &eframe::CreationContext<'_>) {
+    let Ok(RawWindowHandle::Win32(handle)) = creation.window_handle().map(|handle| handle.as_raw())
+    else {
+        warn!(target: "settings", "no window handle; opening on the main screen");
+        return;
+    };
+    let window = HWND(handle.hwnd.get() as *mut _);
     // SAFETY: plain calls on a window of this process; every pointer is to
     // a local that outlives its call.
     unsafe {
@@ -178,16 +138,8 @@ fn show_centered(window: HWND) {
         let area = monitor.rcWork;
         let x = area.left + (area.right - area.left - (size.right - size.left)) / 2;
         let y = area.top + (area.bottom - area.top - (size.bottom - size.top)) / 2;
-        let _ = SetWindowPos(
-            window,
-            Some(HWND_TOP),
-            x,
-            y,
-            0,
-            0,
-            SWP_NOSIZE | SWP_SHOWWINDOW,
-        );
-        let _ = SetForegroundWindow(window);
+        let flags = SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE;
+        let _ = SetWindowPos(window, None, x, y, 0, 0, flags);
     }
 }
 
@@ -202,60 +154,6 @@ fn read(path: &Path) -> (Config, Option<String>) {
 }
 
 impl eframe::App for SettingsWindow {
-    /// Shows and hides the window for the joystick; closing only hides it.
-    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        let Some(requests) = &self.requests else {
-            return;
-        };
-        if self.frames_until_hidden > 0 {
-            self.frames_until_hidden -= 1;
-            if self.frames_until_hidden == 0 {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
-                info!(target: "settings", "waiting hidden");
-            } else {
-                ctx.request_repaint();
-            }
-        }
-        if requests.quit.load(Ordering::SeqCst) && !self.quitting {
-            self.quitting = true;
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-            return;
-        }
-        if requests.show.swap(false, Ordering::SeqCst) {
-            // The file may have changed since it was last shown.
-            if self.unsaved_since.is_none() {
-                (self.config, self.problem) = read(&self.path);
-            }
-            self.frames_until_hidden = 0;
-            // Without a handle, the listening thread could not show it.
-            if self.native.is_none() {
-                if let Some(screen) = ctx.input(|input| input.viewport().monitor_size) {
-                    let middle = (screen - egui::Vec2::from(WINDOW_SIZE)) / 2.0;
-                    ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(middle.to_pos2()));
-                }
-                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-            }
-            info!(target: "settings", "settings window shown");
-        }
-        if !self.quitting && ctx.input(|input| input.viewport().close_requested()) {
-            if self.unsaved_since.is_some() {
-                self.save();
-            }
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            // Hidden the way it was shown: eframe did not see it appear, so
-            // it would take its own hide request as already done.
-            match self.native {
-                // SAFETY: a plain call on this program's own window.
-                Some(window) => unsafe {
-                    let _ = ShowWindow(HWND(window as *mut _), SW_HIDE);
-                },
-                None => ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false)),
-            }
-            info!(target: "settings", "settings window hidden");
-        }
-    }
-
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         egui::CentralPanel::default().show(ui, |ui| {
             let before = self.config.clone();
