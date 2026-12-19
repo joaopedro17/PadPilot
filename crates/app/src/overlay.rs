@@ -153,9 +153,7 @@ pub fn run(options: Options, settings: StickSettings) -> Result<(), Error> {
         resizing: None,
         unsaved_since: None,
         config: config::Watch::new(),
-        settings_window: SettingsWindow::start()
-            .inspect_err(|err| warn!(target: "overlay", "{err}"))
-            .ok(),
+        settings_window: SettingsWindow::new(),
         // Last: it expects heartbeats from here on.
         pulse: Pulse::start(),
     };
@@ -257,8 +255,7 @@ struct State {
     /// that is not saved yet.
     unsaved_since: Option<Instant>,
     config: config::Watch,
-    /// Waits hidden until the Settings button is clicked.
-    settings_window: Option<SettingsWindow>,
+    settings_window: SettingsWindow,
 }
 
 impl State {
@@ -286,7 +283,7 @@ impl State {
         }
         let command = self.model.left_click(self.layout.region_at(x, y));
         if command == Some(Command::Settings) {
-            self.open_settings();
+            self.settings_window.open();
             return None;
         }
         if command == Some(Command::Opacity) {
@@ -297,23 +294,6 @@ impl State {
             return None;
         }
         command
-    }
-
-    /// Shows the waiting settings window; if it is gone, starts a new one.
-    fn open_settings(&mut self) {
-        if let Some(window) = &mut self.settings_window {
-            match window.show() {
-                Ok(()) => {
-                    info!(target: "overlay", "settings window shown");
-                    return;
-                }
-                Err(err) => warn!(target: "overlay", "{err}; starting it again"),
-            }
-        }
-        self.settings_window = SettingsWindow::start()
-            .and_then(|mut window| window.show().map(|()| window))
-            .inspect_err(|err| error!(target: "overlay", "cannot open the settings window: {err}"))
-            .ok();
     }
 
     /// Pressing the handle starts resizing; the resize timer takes over.
