@@ -4,7 +4,7 @@ use std::io::Read;
 use std::process::ExitCode;
 use std::sync::mpsc::{self, RecvTimeoutError};
 
-use padpilot_core::watchdog::{Action, Heard, Message, SILENCE_LIMIT, Watch};
+use padpilot_core::watchdog::{Action, Heard, Message, SILENCE_LIMIT, STARTUP_LIMIT, Watch};
 use tracing::{Level, error, info, warn};
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::System::Threading::{
@@ -33,13 +33,13 @@ pub fn run(parent: Option<String>) -> ExitCode {
     let app = unsafe { OpenProcess(PROCESS_TERMINATE | PROCESS_SYNCHRONIZE, false, pid) }
         .inspect_err(|err| error!(target: "watchdog", pid, "cannot open the main app: {err}"))
         .ok();
-    info!(target: "watchdog", pid, silence_limit_ms = SILENCE_LIMIT.as_millis() as u64, "watching");
+    info!(target: "watchdog", pid, startup_limit = ?STARTUP_LIMIT, silence_limit = ?SILENCE_LIMIT, "watching");
 
     let heard = listen();
     let mut watch = Watch::default();
     let mut beats = 0u64;
     loop {
-        let next = match heard.recv_timeout(SILENCE_LIMIT) {
+        let next = match heard.recv_timeout(watch.patience()) {
             Ok(heard) => heard,
             Err(RecvTimeoutError::Timeout) => Heard::Silence,
             Err(RecvTimeoutError::Disconnected) => Heard::Closed,
