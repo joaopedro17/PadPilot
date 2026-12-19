@@ -4,12 +4,16 @@
 
 use std::process::{Child, ChildStdin, Command, Stdio};
 
+use tracing::info;
+
 use crate::error::Error;
 
 pub fn start(exe: &str, args: &[&str]) -> Result<(Child, ChildStdin), Error> {
     let exe = std::env::current_exe()
         .map_err(|err| Error::caused("cannot find this program's folder", err))?
         .with_file_name(exe);
+    // Logged before: starting a program can take long on a busy computer.
+    info!(target: "app", exe = %exe.display(), "starting");
     let mut child = Command::new(&exe)
         .args(args)
         .stdin(Stdio::piped())

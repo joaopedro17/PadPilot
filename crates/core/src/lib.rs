@@ -4,6 +4,7 @@
 pub mod config;
 pub mod gamepad;
 pub mod overlay;
+pub mod stall;
 pub mod stick;
 pub mod touchpad;
 pub mod watchdog;

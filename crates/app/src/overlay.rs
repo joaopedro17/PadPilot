@@ -10,6 +10,7 @@
 mod failsafe;
 mod focus;
 mod helper;
+mod pulse;
 mod settings;
 mod surface;
 mod telemetry;
@@ -59,6 +60,7 @@ use crate::error::Error;
 use crate::{config, touchpad, window_state};
 use failsafe::Failsafe;
 use focus::FocusHook;
+use pulse::Pulse;
 use settings::SettingsWindow;
 use surface::Surface;
 use telemetry::{Telemetry, Timing};
@@ -89,6 +91,8 @@ pub struct Options {
 /// another window comes to the front), so it is applied again this often.
 const CAGE_TIMER: usize = 1;
 const HEARTBEAT_TIMER: usize = 2;
+/// Handling one input event longer than this is logged.
+const SLOW_INPUT: Duration = Duration::from_millis(100);
 const CAGE_EVERY_MS: u32 = 100;
 /// While the resize handle is held, the cursor is followed this often. A
 /// window that never takes focus cannot capture the mouse, so it is polled.
@@ -150,7 +154,10 @@ pub fn run(options: Options, settings: StickSettings) -> Result<(), Error> {
         settings_window: SettingsWindow::start()
             .inspect_err(|err| warn!(target: "overlay", "{err}"))
             .ok(),
+        // Last: it expects heartbeats from here on.
+        pulse: Pulse::start(),
     };
+    let pulse = state.pulse.clone();
     if options.telemetry {
         let telemetry = Telemetry::start(window)?;
         info!(target: "telemetry", path = %telemetry.path().display(), "recording");
@@ -166,7 +173,7 @@ pub fn run(options: Options, settings: StickSettings) -> Result<(), Error> {
         "window created"
     );
     state.repaint();
-    state.heartbeat();
+    // The first heartbeat comes from the timer, once everything is ready.
     STATE.set(Some(state));
     let _focus_hook = FocusHook::install(Some(focus_changed));
     // SAFETY: a plain call on a window this thread owns.
@@ -187,7 +194,9 @@ pub fn run(options: Options, settings: StickSettings) -> Result<(), Error> {
         let _ = ShowWindow(window, SW_SHOWNOACTIVATE);
         let mut message = MSG::default();
         while GetMessageW(&mut message, None, 0, 0).0 > 0 {
-            DispatchMessageW(&message);
+            pulse.handling(message.message, || {
+                DispatchMessageW(&message);
+            });
         }
     }
 
@@ -214,6 +223,7 @@ pub fn run(options: Options, settings: StickSettings) -> Result<(), Error> {
 
 struct State {
     window: HWND,
+    pulse: Pulse,
     model: Overlay,
     layout: Layout,
     surface: Surface,
@@ -471,6 +481,7 @@ impl State {
     /// Tells the watchdog this thread is alive. If the watchdog is gone,
     /// starts a new one, and failing that, joystick mode gets a time limit.
     fn heartbeat(&mut self) {
+        self.pulse.beat();
         let message = Message::Beat(self.model.mode());
         let Some(watchdog) = &mut self.watchdog else {
             return;
@@ -539,6 +550,7 @@ impl State {
     /// The controller is updated at once for every event; the knob is
     /// redrawn once the waiting input is handled.
     fn raw_input(&mut self, input: HRAWINPUT) {
+        let started = Instant::now();
         let mouse = self
             .telemetry
             .as_ref()
@@ -553,6 +565,9 @@ impl State {
             let (paint, present) = self.repaint();
             timing.paint = Some(paint);
             timing.present = Some(present);
+        }
+        if started.elapsed() >= SLOW_INPUT {
+            warn!(target: "overlay", ?timing, "slow input event");
         }
         if let Some(telemetry) = &mut self.telemetry {
             let (mode, knob) = (self.model.mode(), self.model.knob());
