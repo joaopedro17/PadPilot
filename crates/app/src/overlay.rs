@@ -93,7 +93,7 @@ const CAGE_TIMER: usize = 1;
 const HEARTBEAT_TIMER: usize = 2;
 /// Handling one input event longer than this is logged.
 const SLOW_INPUT: Duration = Duration::from_millis(100);
-const CAGE_EVERY_MS: u32 = 100;
+const CAGE_EVERY: Duration = Duration::from_millis(100);
 /// While the resize handle is held, the cursor is followed this often. A
 /// window that never takes focus cannot capture the mouse, so it is polled.
 const RESIZE_TIMER: usize = 3;
@@ -132,6 +132,8 @@ pub fn run(options: Options, settings: StickSettings) -> Result<(), Error> {
     let layout = Layout::new(saved.joystick_side, scale);
     let mut state = State {
         window,
+        ticked: Instant::now(),
+        caged: Instant::now(),
         model: Overlay::new(settings),
         layout,
         surface: Surface::new(layout.width(), layout.height())?,
@@ -197,6 +199,7 @@ pub fn run(options: Options, settings: StickSettings) -> Result<(), Error> {
             pulse.handling(message.message, || {
                 DispatchMessageW(&message);
             });
+            with_state(State::catch_up);
         }
     }
 
@@ -223,6 +226,9 @@ pub fn run(options: Options, settings: StickSettings) -> Result<(), Error> {
 
 struct State {
     window: HWND,
+    /// When [`State::tick`] and [`State::cage_tick`] last ran.
+    ticked: Instant,
+    caged: Instant,
     pulse: Pulse,
     model: Overlay,
     layout: Layout,
@@ -407,8 +413,21 @@ impl State {
         self.unsaved_since = Some(Instant::now());
     }
 
+    /// Runs after every window message. Windows holds timers back while other
+    /// messages are waiting, and touchpad input can keep them waiting for
+    /// seconds on a busy computer, so overdue timer work is done here.
+    fn catch_up(&mut self) {
+        if self.ticked.elapsed() >= HEARTBEAT_EVERY {
+            self.tick();
+        }
+        if self.model.mode() == Mode::Joystick && self.caged.elapsed() >= CAGE_EVERY {
+            self.cage_tick();
+        }
+    }
+
     /// Runs on the heartbeat timer.
     fn tick(&mut self) {
+        self.ticked = Instant::now();
         self.heartbeat();
         if let Some(config) = self.config.changed() {
             self.model.set_settings(config.stick);
@@ -446,7 +465,14 @@ impl State {
                 self.failsafe.arm(self.joystick_limit());
                 self.cage_cursor();
                 // SAFETY: a plain call on a window this thread owns.
-                unsafe { SetTimer(Some(self.window), CAGE_TIMER, CAGE_EVERY_MS, None) };
+                unsafe {
+                    SetTimer(
+                        Some(self.window),
+                        CAGE_TIMER,
+                        CAGE_EVERY.as_millis() as u32,
+                        None,
+                    )
+                };
             }
             Mode::Normal => {
                 self.joystick_since = None;
@@ -523,6 +549,7 @@ impl State {
     }
 
     fn cage_tick(&mut self) {
+        self.caged = Instant::now();
         if let (Some(after), Some(since)) = (self.options.freeze_after, self.joystick_since)
             && since.elapsed() >= after
         {
