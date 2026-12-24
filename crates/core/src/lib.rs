@@ -9,6 +9,7 @@ pub mod overlay;
 mod presses;
 pub mod stall;
 pub mod stick;
+pub mod taps;
 pub mod touchpad;
 pub mod watchdog;
 pub mod window_state;

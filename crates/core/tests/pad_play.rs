@@ -6,7 +6,7 @@ use padpilot_core::action_rpg::{PadSettings, Press};
 use padpilot_core::fingers::{Fingers, Side};
 use padpilot_core::gamepad::{GamepadState, PadButton, action_rpg_state};
 use padpilot_core::overlay::layout::Region;
-use padpilot_core::overlay::model::Overlay;
+use padpilot_core::overlay::model::{Mode, Overlay};
 use padpilot_core::overlay::paint::Light;
 use padpilot_core::stick::{Deflection, LiftBehavior, Point, StickSettings};
 use padpilot_core::touchpad::{PadSize, RawContact};
@@ -35,7 +35,7 @@ impl Game {
         change(&mut settings);
         let mut overlay = Overlay::new(settings.stick);
         overlay.set_pad(Some((settings.pad(SIZE), settings.press)));
-        overlay.right_click(Region::Joystick);
+        overlay.right_click(Region::Joystick, Instant::now());
         Self {
             overlay,
             fingers: Fingers::default(),
@@ -64,6 +64,12 @@ impl Game {
 
     fn tick(&mut self, ms: u64) -> Option<GamepadState> {
         self.overlay.tick(self.start + Duration::from_millis(ms))
+    }
+
+    /// Whether a right-click `ms` after the start leaves joystick mode.
+    fn right_click_leaves(&mut self, ms: u64) -> bool {
+        let now = self.start + Duration::from_millis(ms);
+        self.overlay.right_click(Region::Joystick, now) == Some(Mode::Normal)
     }
 
     fn lights(&self) -> [Light; 6] {
@@ -222,7 +228,7 @@ fn leaving_joystick_mode_releases_everything() {
     assert_eq!(game.tick(500), None);
     let now = game.start + Duration::from_millis(600);
     assert_eq!(game.overlay.fingers(game.fingers.all(), SIZE, now), None);
-    game.overlay.right_click(Region::Joystick);
+    game.overlay.right_click(Region::Joystick, Instant::now());
     assert_eq!(game.at(700, &[]), GamepadState::default());
 }
 
@@ -247,4 +253,148 @@ fn the_side_of_the_line_does_not_change_what_a_press_sends() {
     game.at(0, &[(1, 5.0, 5.0)]);
     game.at(10, &[(1, 50.0, 5.0)]);
     assert_eq!(game.at(20, &[]).buttons, A);
+}
+
+#[test]
+fn a_tap_beside_a_finger_that_is_already_down_never_leaves_joystick_mode() {
+    // On the line, and just beside it.
+    for x in [5.0, 14.0, 40.0] {
+        let mut game = Game::new(|_| {});
+        // The first finger only rests.
+        game.at(0, &[(1, 60.0, 30.0)]);
+        game.at(201, &[(1, 60.0, 30.0), (2, x, 25.0)]);
+        assert!(!game.right_click_leaves(210), "{x}");
+        game.at(260, &[(1, 60.0, 30.0)]);
+        assert!(!game.right_click_leaves(270), "{x}");
+        assert_eq!(game.overlay.mode(), Mode::Joystick);
+    }
+}
+
+#[test]
+fn the_right_click_of_a_tap_may_come_after_the_running_finger_lifted() {
+    let mut game = Game::new(|_| {});
+    game.at(0, &[(1, 60.0, 30.0)]);
+    game.at(1000, &[(1, 60.0, 30.0), (2, 40.0, 25.0)]);
+    game.at(1060, &[(1, 60.0, 30.0)]);
+    game.at(1080, &[]);
+    // Up to half a second after the tapping finger lifted.
+    assert!(!game.right_click_leaves(1559));
+    assert!(game.right_click_leaves(1560));
+}
+
+#[test]
+fn an_ignored_right_click_changes_nothing_in_the_game() {
+    let mut game = Game::new(|_| {});
+    game.at(0, &[(1, 60.0, 30.0)]);
+    let before = game.at(300, &[(1, 70.0, 30.0), (2, 5.0, 25.0)]);
+    assert!(!game.right_click_leaves(310));
+    assert_eq!(game.at(320, &[(1, 70.0, 30.0), (2, 5.0, 25.0)]), before);
+    assert_eq!((before.left_stick_x, before.buttons), (32767, A));
+}
+
+#[test]
+fn a_running_finger_alone_blocks_the_right_click_until_it_lifts() {
+    let mut game = Game::new(|_| {});
+    game.at(0, &[(1, 60.0, 30.0)]);
+    game.at(50, &[(1, 60.0, 27.0)]);
+    // Back where it landed, it is still the finger that runs.
+    game.at(90, &[(1, 60.0, 30.0)]);
+    assert!(!game.right_click_leaves(100));
+    game.at(5000, &[]);
+    assert!(game.right_click_leaves(5500));
+}
+
+#[test]
+fn taps_on_the_line_never_leave_joystick_mode() {
+    let mut game = Game::new(|_| {});
+    game.at(0, &[(1, 5.0, 5.0), (2, 5.0, 25.0)]);
+    game.at(60, &[]);
+    assert!(!game.right_click_leaves(70));
+    // One of the two on the line is enough.
+    game.at(1000, &[(1, 40.0, 5.0), (2, 5.0, 25.0)]);
+    game.at(1060, &[]);
+    assert!(!game.right_click_leaves(1070));
+}
+
+#[test]
+fn two_fingers_that_land_together_leave_joystick_mode() {
+    let mut game = Game::new(|_| {});
+    game.at(0, &[(1, 60.0, 30.0)]);
+    game.at(200, &[(1, 60.0, 30.0), (2, 80.0, 30.0)]);
+    game.at(250, &[]);
+    assert!(game.right_click_leaves(260));
+}
+
+#[test]
+fn resting_fingers_may_press_the_touchpad_slowly_to_leave() {
+    let mut game = Game::new(|_| {});
+    game.at(0, &[(1, 60.0, 30.0), (2, 80.0, 30.0)]);
+    game.at(3000, &[(1, 62.0, 31.0), (2, 81.0, 30.0)]);
+    assert!(game.right_click_leaves(3010));
+}
+
+#[test]
+fn lifting_and_tapping_with_two_fingers_leaves_at_once() {
+    let mut game = Game::new(|_| {});
+    game.at(0, &[(1, 60.0, 30.0)]);
+    game.at(500, &[(1, 70.0, 30.0), (2, 5.0, 25.0)]);
+    game.at(600, &[]);
+    // The touchpad gives new fingers the numbers of the old ones.
+    game.at(650, &[(1, 60.0, 30.0), (2, 80.0, 30.0)]);
+    game.at(700, &[]);
+    assert!(game.right_click_leaves(710));
+    assert_eq!(game.overlay.mode(), Mode::Normal);
+}
+
+#[test]
+fn with_no_finger_on_the_touchpad_a_right_click_leaves() {
+    let mut game = Game::new(|_| {});
+    assert!(game.right_click_leaves(0));
+}
+
+#[test]
+fn fingers_from_the_last_time_do_not_block_the_right_click() {
+    let mut game = Game::new(|_| {});
+    game.at(0, &[(1, 60.0, 30.0)]);
+    game.at(50, &[(1, 70.0, 30.0)]);
+    game.overlay.leave_joystick_mode();
+    game.overlay.right_click(Region::Joystick, game.start);
+    assert!(game.right_click_leaves(60));
+}
+
+#[test]
+fn racing_always_leaves_whatever_the_fingers_did() {
+    let mut game = Game::new(|_| {});
+    game.at(0, &[(1, 60.0, 30.0)]);
+    game.at(50, &[(1, 70.0, 30.0)]);
+    game.overlay.set_pad(None);
+    assert!(game.right_click_leaves(60));
+}
+
+#[test]
+fn a_touchpad_that_went_silent_lets_go_of_everything() {
+    let mut game = Game::new(|_| {});
+    game.at(0, &[(1, 60.0, 30.0)]);
+    game.at(300, &[(1, 70.0, 30.0), (2, 5.0, 25.0)]);
+    assert!(game.fingers.any_down());
+    assert_eq!(game.at(800, &[]), GamepadState::default());
+    assert!(!game.fingers.any_down());
+    assert!(game.right_click_leaves(1300));
+}
+
+#[test]
+fn a_finger_that_ran_sideways_blocks_the_right_click() {
+    let mut game = Game::new(|_| {});
+    game.at(0, &[(1, 60.0, 30.0)]);
+    game.at(50, &[(1, 57.0, 30.0)]);
+    assert!(!game.right_click_leaves(60));
+}
+
+#[test]
+fn a_finger_that_lifts_as_the_tap_lands_is_not_part_of_it() {
+    let mut game = Game::new(|_| {});
+    game.at(0, &[(1, 60.0, 30.0)]);
+    game.at(300, &[(1, 70.0, 30.0)]);
+    game.at(310, &[(2, 60.0, 30.0), (3, 80.0, 30.0)]);
+    assert!(game.right_click_leaves(360));
 }

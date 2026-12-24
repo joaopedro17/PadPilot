@@ -186,6 +186,13 @@ impl Fingers {
         &self.fingers
     }
 
+    /// Whether a finger was on the touchpad in the last frame.
+    pub fn any_down(&self) -> bool {
+        self.fingers
+            .iter()
+            .any(|finger| finger.phase != Phase::Lifted)
+    }
+
     fn character_is_running(&self) -> bool {
         self.fingers
             .iter()

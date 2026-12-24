@@ -2,7 +2,8 @@
 //!
 //! Always on top, never focused, transparent around the circle. Right-click
 //! the joystick to enter joystick mode: the cursor is kept on the joystick
-//! and the touchpad drives the virtual controller. Right-click again to leave.
+//! and the touchpad drives the virtual controller. Right-click again to leave;
+//! in an action RPG, with every finger lifted first.
 //! In normal mode the window moves by its title bar and resizes by the
 //! handle in its corner or by scrolling over the joystick; its place, size
 //! and opacity are saved.
@@ -102,6 +103,10 @@ const HEARTBEAT_TIMER: usize = 2;
 /// Handling one input event longer than this is logged.
 const SLOW_INPUT: Duration = Duration::from_millis(100);
 const CAGE_EVERY: Duration = Duration::from_millis(100);
+/// A touchpad reports a resting finger over 100 times a second; the longest
+/// gap seen on a busy computer was 266 ms. After this long, the fingers are
+/// gone, or the touchpad is.
+const SILENT_AFTER: Duration = Duration::from_millis(500);
 /// While the resize handle is held, the cursor is followed this often. A
 /// window that never takes focus cannot capture the mouse, so it is polled.
 const RESIZE_TIMER: usize = 3;
@@ -163,6 +168,7 @@ pub fn run(options: Options, config: Config) -> Result<(), Error> {
         reader,
         pad_size,
         fingers: Fingers::default(),
+        reported: Instant::now(),
         failsafe: Failsafe::start(),
         telemetry: None,
         stale_since: None,
@@ -260,6 +266,8 @@ struct State {
     pad_size: PadSize,
     /// The fingers on the pad window; none while the joystick is shown.
     fingers: Fingers,
+    /// When the touchpad last reported.
+    reported: Instant,
     failsafe: Failsafe,
     telemetry: Option<Telemetry>,
     /// `None` when it could not be started or went away.
@@ -297,7 +305,12 @@ impl State {
     }
 
     fn right_click(&mut self, x: i32, y: i32) {
-        if let Some(mode) = self.model.right_click(self.layout.region_at(x, y)) {
+        let now = Instant::now();
+        if self.model.is_from_playing(now) {
+            debug!(target: "overlay", taps = ?self.model.taps(), ?now, "right-click ignored");
+            return;
+        }
+        if let Some(mode) = self.model.right_click(self.layout.region_at(x, y), now) {
             self.mode_changed(mode);
         }
     }
@@ -434,15 +447,39 @@ impl State {
     fn release_tick(&mut self) {
         if let Some(state) = self.model.tick(Instant::now()) {
             trace!(target: "stick", ?state, "button released");
-            self.stale_since.get_or_insert_with(Instant::now);
-            if let Err(err) = self.pad.send(state) {
-                error!(target: "controller", "{err}");
-                self.leave_joystick_mode("the virtual controller failed");
-            }
+            self.send(state);
         }
         if !self.model.release_pending() {
             // SAFETY: a plain call; the timer may already be gone.
             let _ = unsafe { KillTimer(Some(self.window), RELEASE_TIMER) };
+        }
+    }
+
+    fn send(&mut self, state: GamepadState) {
+        self.stale_since.get_or_insert_with(Instant::now);
+        if let Err(err) = self.pad.send(state) {
+            error!(target: "controller", "{err}");
+            self.leave_joystick_mode("the virtual controller failed");
+        }
+    }
+
+    /// Fingers the touchpad stopped reporting count as lifted: they must not
+    /// keep a button pressed or the way out of joystick mode closed.
+    fn lift_silent_fingers(&mut self) {
+        if !self.fingers.any_down()
+            || self.reported.elapsed() < SILENT_AFTER
+            || touchpad::input_waiting()
+        {
+            return;
+        }
+        warn!(target: "overlay", "the touchpad went silent, its fingers count as lifted");
+        let (Shape::Pad(pad), size) = (*self.layout.shape(), self.pad_size) else {
+            return;
+        };
+        self.fingers.frame(&[], |at| pad.line.area_at(at, size));
+        let now = Instant::now();
+        if let Some(state) = self.model.fingers(self.fingers.all(), size, now) {
+            self.send(state);
         }
     }
 
@@ -614,6 +651,7 @@ impl State {
 
     fn cage_tick(&mut self) {
         self.caged = Instant::now();
+        self.lift_silent_fingers();
         if let (Some(after), Some(since)) = (self.options.freeze_after, self.joystick_since)
             && since.elapsed() >= after
         {
@@ -680,9 +718,11 @@ impl State {
         let mut latest = None;
         let mut last_contact = None;
         let (model, fingers) = (&mut self.model, &mut self.fingers);
+        let reported = &mut self.reported;
         let shape = *self.layout.shape();
         let _ = self.reader.input(input, &mut |frame| {
             if let Shape::Pad(pad) = shape {
+                *reported = Instant::now();
                 last_contact = frame.first.or(last_contact);
                 if model.mode() == Mode::Joystick {
                     fingers.frame(frame.contacts, |at| pad.line.area_at(at, frame.size));

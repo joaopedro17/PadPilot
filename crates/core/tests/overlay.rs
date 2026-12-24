@@ -1,3 +1,5 @@
+use std::time::Instant;
+
 use padpilot_core::gamepad::GamepadState;
 use padpilot_core::overlay::layout::{Button, Layout, Rect, Region};
 use padpilot_core::overlay::model::{Command, HitKind, Mode, Overlay};
@@ -177,9 +179,15 @@ fn starts_in_normal_mode() {
 #[test]
 fn right_clicking_the_joystick_enters_and_leaves_joystick_mode() {
     let mut o = overlay();
-    assert_eq!(o.right_click(Region::Joystick), Some(Mode::Joystick));
+    assert_eq!(
+        o.right_click(Region::Joystick, Instant::now()),
+        Some(Mode::Joystick)
+    );
     assert_eq!(o.mode(), Mode::Joystick);
-    assert_eq!(o.right_click(Region::Joystick), Some(Mode::Normal));
+    assert_eq!(
+        o.right_click(Region::Joystick, Instant::now()),
+        Some(Mode::Normal)
+    );
     assert_eq!(o.mode(), Mode::Normal);
 }
 
@@ -187,7 +195,7 @@ fn right_clicking_the_joystick_enters_and_leaves_joystick_mode() {
 fn right_clicking_anything_else_changes_nothing() {
     let mut o = overlay();
     for region in EVERYWHERE.into_iter().filter(|&r| r != Region::Joystick) {
-        assert_eq!(o.right_click(region), None, "{region:?}");
+        assert_eq!(o.right_click(region, Instant::now()), None, "{region:?}");
         assert_eq!(o.mode(), Mode::Normal);
     }
 }
@@ -203,7 +211,7 @@ fn in_normal_mode_the_touchpad_does_not_drive_the_stick() {
 #[test]
 fn in_joystick_mode_the_finger_drives_the_controller() {
     let mut o = overlay();
-    o.right_click(Region::Joystick);
+    o.right_click(Region::Joystick, Instant::now());
     assert_eq!(touch(&mut o, 0.0, 0.0), Some(GamepadState::default()));
     let state = touch(&mut o, 10.0, -20.0).unwrap();
     assert_eq!(
@@ -216,16 +224,16 @@ fn in_joystick_mode_the_finger_drives_the_controller() {
 #[test]
 fn the_stick_is_centered_on_the_way_in_and_on_the_way_out() {
     let mut o = overlay();
-    o.right_click(Region::Joystick);
+    o.right_click(Region::Joystick, Instant::now());
     touch(&mut o, 0.0, 0.0);
     touch(&mut o, 20.0, 0.0);
     o.contact(Contact::Lifted); // hold_position keeps it deflected
     assert!(o.knob().x() > 0.9);
 
-    o.right_click(Region::Joystick);
+    o.right_click(Region::Joystick, Instant::now());
     assert_eq!(o.knob(), Deflection::NEUTRAL);
 
-    o.right_click(Region::Joystick);
+    o.right_click(Region::Joystick, Instant::now());
     assert_eq!(o.knob(), Deflection::NEUTRAL);
     // a finger resting on the pad while entering does not make it jump
     assert_eq!(touch(&mut o, 55.0, 5.0), Some(GamepadState::default()));
@@ -235,7 +243,7 @@ fn the_stick_is_centered_on_the_way_in_and_on_the_way_out() {
 fn leaving_joystick_mode_can_be_forced() {
     let mut o = overlay();
     assert!(!o.leave_joystick_mode());
-    o.right_click(Region::Joystick);
+    o.right_click(Region::Joystick, Instant::now());
     touch(&mut o, 0.0, 0.0);
     touch(&mut o, 20.0, 0.0);
     assert!(o.leave_joystick_mode());
@@ -256,7 +264,7 @@ fn normal_mode_drags_by_the_title_bar_and_clicks_the_rest() {
 #[test]
 fn joystick_mode_cannot_drag_the_window() {
     let mut o = overlay();
-    o.right_click(Region::Joystick);
+    o.right_click(Region::Joystick, Instant::now());
     assert_eq!(o.hit(Region::DragArea), HitKind::Client);
     assert_eq!(o.hit(Region::Joystick), HitKind::Client);
     assert_eq!(o.hit(Region::Outside), HitKind::PassThrough);
@@ -265,7 +273,7 @@ fn joystick_mode_cannot_drag_the_window() {
 #[test]
 fn new_settings_reach_the_stick_while_driving() {
     let mut o = overlay();
-    o.right_click(Region::Joystick);
+    o.right_click(Region::Joystick, Instant::now());
     touch(&mut o, 0.0, 0.0);
     touch(&mut o, 10.0, 0.0);
     o.set_settings(StickSettings::new(LiftBehavior::HoldPosition, 10.0, 0.0).unwrap());
@@ -280,7 +288,7 @@ fn the_resize_handle_works_only_in_normal_mode() {
     assert!(o.starts_resize(Region::ResizeHandle));
     assert!(!o.starts_resize(Region::Joystick));
     assert!(o.can_resize());
-    o.right_click(Region::Joystick);
+    o.right_click(Region::Joystick, Instant::now());
     assert_eq!(o.hit(Region::ResizeHandle), HitKind::PassThrough);
     assert!(!o.starts_resize(Region::ResizeHandle));
     assert!(!o.can_resize());
@@ -312,7 +320,7 @@ fn normal_mode_buttons_change_opacity_minimize_and_close() {
 #[test]
 fn joystick_mode_ignores_every_left_click() {
     let mut o = overlay();
-    o.right_click(Region::Joystick);
+    o.right_click(Region::Joystick, Instant::now());
     for region in EVERYWHERE {
         assert_eq!(o.left_click(region), None, "{region:?}");
     }

@@ -117,7 +117,10 @@ The person using PadPilot may have no other way to control the computer. A curso
 stays locked, or a throttle that stays pressed, is the worst thing that can happen, so a
 change must never weaken these:
 
-- Right-click always leaves joystick mode.
+- In Racing, right-click always leaves joystick mode.
+- In Action RPG, right-click always leaves joystick mode once every finger is lifted. It is
+  ignored only when it comes from the button line, or while a finger was already down or
+  running the character. Fingers the touchpad stops reporting count as lifted.
 - Leaving joystick mode, for any reason, frees the cursor and returns the controller
   to neutral.
 - Joystick mode ends when the game closes or another window comes to the front.

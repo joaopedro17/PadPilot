@@ -72,7 +72,9 @@ clicks are ignored, so a stray tap cannot close or move it.
 
 A locked cursor or a stuck throttle with no way out would be the worst failure, so:
 
-- **Right-click** always leaves joystick mode.
+- **Right-click** always leaves joystick mode in Racing. In Action RPG, **lift every finger
+  first**, then right-click with a two-finger tap away from the buttons: taps made while
+  playing also reach Windows as right-clicks, so those are ignored.
 - Joystick mode also ends by itself when **the game closes or another window comes to the
   front** (for example the Windows key). The controller returns to neutral.
 - A **watchdog** runs next to PadPilot. If PadPilot stops responding for a second (or

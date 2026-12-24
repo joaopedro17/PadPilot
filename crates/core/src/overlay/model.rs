@@ -10,6 +10,7 @@ use crate::fingers::{Finger, Job, Phase};
 use crate::gamepad::{GamepadState, action_rpg_state, racing_state};
 use crate::presses::Presses;
 use crate::stick::{Contact, Deflection, Stick, StickSettings};
+use crate::taps::Taps;
 use crate::touchpad::PadSize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,6 +46,7 @@ pub struct Overlay {
     stick: Stick,
     /// In action RPGs: the pad and what is pressed on it.
     pad: Option<(Pad, Presses)>,
+    taps: Taps,
 }
 
 impl Overlay {
@@ -53,6 +55,7 @@ impl Overlay {
             mode: Mode::Normal,
             stick: Stick::new(settings),
             pad: None,
+            taps: Taps::default(),
         }
     }
 
@@ -75,8 +78,10 @@ impl Overlay {
 
     /// Right-clicking the joystick switches mode. Returns the new mode. The
     /// stick is centered on the way in and on the way out.
-    pub fn right_click(&mut self, region: Region) -> Option<Mode> {
-        if region != Region::Joystick {
+    ///
+    /// In an action RPG, a right-click that comes from playing is ignored.
+    pub fn right_click(&mut self, region: Region, now: Instant) -> Option<Mode> {
+        if region != Region::Joystick || self.is_from_playing(now) {
             return None;
         }
         self.mode = match self.mode {
@@ -85,6 +90,12 @@ impl Overlay {
         };
         self.release();
         Some(self.mode)
+    }
+
+    /// Whether a right-click now comes from playing an action RPG, and not
+    /// from someone who wants to leave. Racing has no such right-clicks.
+    pub fn is_from_playing(&self, now: Instant) -> bool {
+        self.mode == Mode::Joystick && self.pad.is_some() && self.taps.are_playing(now)
     }
 
     /// New settings, from the next finger movement on.
@@ -103,6 +114,7 @@ impl Overlay {
 
     fn release(&mut self) {
         self.stick.reset();
+        self.taps = Taps::default();
         if let Some((_, presses)) = &mut self.pad {
             *presses = Presses::new(presses.press());
         }
@@ -158,6 +170,7 @@ impl Overlay {
             return None;
         }
         let (pad, presses) = self.pad.as_mut()?;
+        self.taps.frame(fingers, now);
         presses.frame(fingers, now, |at| pad.line.area_at(at, size));
         for finger in fingers.iter().filter(|f| f.job == Job::Character) {
             if finger.phase == Phase::Landed {
@@ -199,6 +212,11 @@ impl Overlay {
                 .map(|(_, presses)| presses.lights())
                 .unwrap_or_default(),
         }
+    }
+
+    /// The latest touches, for the log.
+    pub fn taps(&self) -> &Taps {
+        &self.taps
     }
 
     fn pad_state(&self) -> Option<GamepadState> {
