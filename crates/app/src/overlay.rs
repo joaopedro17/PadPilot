@@ -22,12 +22,14 @@ use std::mem::size_of;
 use std::ops::ControlFlow;
 use std::time::{Duration, Instant};
 
+use padpilot_core::action_rpg::GameType;
+use padpilot_core::config::Config;
 use padpilot_core::fingers::Fingers;
 use padpilot_core::gamepad::GamepadState;
-use padpilot_core::overlay::layout::{Layout, Pad, Region, Shape};
+use padpilot_core::overlay::layout::{Layout, Region, Shape};
 use padpilot_core::overlay::model::{Command, HitKind, Mode, Overlay};
 use padpilot_core::overlay::paint::Painter;
-use padpilot_core::stick::{Contact, StickSettings};
+use padpilot_core::stick::Contact;
 use padpilot_core::touchpad::PadSize;
 use padpilot_core::watchdog::{HEARTBEAT_EVERY, Message};
 use padpilot_core::window_state::WindowState;
@@ -89,8 +91,7 @@ pub struct Options {
     /// For testing the watchdog: the window freezes after joystick mode has
     /// been on this long.
     pub freeze_after: Option<Duration>,
-    /// For testing the pad window: it shows the fingers and sends nothing to
-    /// the game.
+    /// For testing: the pad window, whatever the settings say.
     pub show_pad: bool,
 }
 
@@ -127,7 +128,7 @@ thread_local! {
     static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
 }
 
-pub fn run(options: Options, settings: StickSettings) -> Result<(), Error> {
+pub fn run(options: Options, config: Config) -> Result<(), Error> {
     // SAFETY: a process-wide setting, made before any window exists. It
     // fails harmlessly when the setting was already made.
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
@@ -142,22 +143,19 @@ pub fn run(options: Options, settings: StickSettings) -> Result<(), Error> {
     // SAFETY: `window` was just created by this thread.
     let scale = unsafe { GetDpiForWindow(window) } as f32 / USER_DEFAULT_SCREEN_DPI as f32;
     let reader = touchpad::Reader::attach(window)?;
-    let layout = if options.show_pad {
-        let size = reader.pad_size().unwrap_or(PadSize::TYPICAL);
-        Layout::pad(Pad::new(size), saved.pad_width, scale)
-    } else {
-        Layout::new(saved.joystick_side, scale)
-    };
+    let pad_size = reader.pad_size().unwrap_or(PadSize::TYPICAL);
+    let layout = layout_for(&config, options, &saved, pad_size, scale);
     let mut state = State {
         window,
         ticked: Instant::now(),
         caged: Instant::now(),
-        model: Overlay::new(settings),
+        model: Overlay::new(config.stick),
         layout,
         surface: Surface::new(layout.width(), layout.height())?,
         painter: Painter::new(layout),
         pad: Box::new(pad),
         reader,
+        pad_size,
         fingers: Fingers::default(),
         failsafe: Failsafe::start(),
         telemetry: None,
@@ -172,7 +170,7 @@ pub fn run(options: Options, settings: StickSettings) -> Result<(), Error> {
         resizing: None,
         unsaved_since: None,
         config: config::Watch::new(),
-        settings_window: SettingsWindow::new(),
+        settings_window: SettingsWindow::new(pad_size),
         // Last: it expects heartbeats from here on.
         pulse: Pulse::start(),
     };
@@ -253,6 +251,7 @@ struct State {
     painter: Painter,
     pad: Box<dyn VirtualController>,
     reader: touchpad::Reader,
+    pad_size: PadSize,
     /// The fingers on the pad window; none while the joystick is shown.
     fingers: Fingers,
     failsafe: Failsafe,
@@ -427,7 +426,7 @@ impl State {
         self.ticked = Instant::now();
         self.heartbeat();
         if let Some(config) = self.config.changed() {
-            self.model.set_settings(config.stick);
+            self.apply(&config);
         }
         if self.resizing.is_none()
             && self
@@ -436,6 +435,46 @@ impl State {
         {
             self.save();
         }
+    }
+
+    /// New settings. When they change the window's shape or its buttons, a
+    /// button being pressed may no longer be there, so joystick mode ends.
+    fn apply(&mut self, config: &Config) {
+        self.model.set_settings(config.stick);
+        self.saved.keep_size(&self.layout);
+        let scale = self.layout.scale();
+        let layout = layout_for(config, self.options, &self.saved, self.pad_size, scale);
+        if layout.shape() == self.layout.shape() {
+            return;
+        }
+        self.leave_joystick_mode("the game type or its buttons changed");
+        self.end_resize();
+        let surface = match Surface::new(layout.width(), layout.height()) {
+            Ok(surface) => surface,
+            Err(err) => {
+                error!(target: "overlay", "{err}");
+                return;
+            }
+        };
+        let origin = window_rect(self.window);
+        let (left, top) = (
+            origin.left + self.layout.width() - layout.width(),
+            origin.top + self.layout.height() - layout.height(),
+        );
+        self.layout = layout;
+        self.surface = surface;
+        self.painter = Painter::new(layout);
+        // The bottom-right corner stays, as far as the new shape fits there.
+        // SAFETY: a plain call on this thread's window.
+        let minimized = unsafe { IsIconic(self.window) }.as_bool();
+        let area = work_area(self.window);
+        let at = (!minimized).then(|| POINT {
+            x: left.min(area.right - layout.width()).max(area.left),
+            y: top.min(area.bottom - layout.height()).max(area.top),
+        });
+        info!(target: "overlay", shape = ?layout.shape(), "window shape changed");
+        self.changed();
+        self.repaint_at(at);
     }
 
     fn save(&mut self) {
@@ -692,6 +731,20 @@ impl State {
             debug!(target: "overlay", "{err}");
         }
         (painted - started, painted.elapsed())
+    }
+}
+
+fn layout_for(
+    config: &Config,
+    options: Options,
+    saved: &WindowState,
+    pad_size: PadSize,
+    scale: f32,
+) -> Layout {
+    if options.show_pad || config.game_type == GameType::ActionRpg {
+        Layout::pad(config.action_rpg.pad(pad_size), saved.pad_width, scale)
+    } else {
+        Layout::new(saved.joystick_side, scale)
     }
 }
 

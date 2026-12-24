@@ -1,15 +1,19 @@
 //! The window: large sliders and buttons, so a trackpad is all it takes, and
 //! no text fields that would need the on-screen keyboard.
 
+mod pages;
+mod pictures;
+mod preview;
+
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use eframe::egui::{self, FontId, RichText, TextStyle, Vec2};
-use padpilot_core::config::{Config, LogLevel, SHOW_SETTINGS, TEMPLATE};
-use padpilot_core::stick::{LiftBehavior, StickSettings};
+use eframe::egui::{self, FontId, TextStyle, Vec2};
+use padpilot_core::config::{Config, SHOW_SETTINGS, TEMPLATE};
+use padpilot_core::touchpad::PadSize;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use tracing::{Level, error, info, warn};
 use windows::Win32::Foundation::{HWND, POINT, RECT};
@@ -20,13 +24,74 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetWindowRect, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos,
 };
 
+use preview::Preview;
+
 /// Changes are written once the slider has rested this long.
 const SAVE_AFTER: Duration = Duration::from_millis(300);
-const TRAVEL_MM: std::ops::RangeInclusive<f32> = 3.0..=30.0;
-const WINDOW_SIZE: [f32; 2] = [460.0, 640.0];
-const DEAD_ZONE_PERCENT: std::ops::RangeInclusive<f32> = 0.0..=30.0;
+const WINDOW_SIZE: [f32; 2] = [760.0, 660.0];
+/// The column on the left; the large picture takes the rest.
+const CONTROLS_WIDTH: f32 = 376.0;
 
-pub fn run(from_joystick: bool) -> ExitCode {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum Page {
+    #[default]
+    Layout,
+    Feel,
+    More,
+}
+
+impl Page {
+    const ALL: [Self; 3] = [Self::Layout, Self::Feel, Self::More];
+
+    fn title(self) -> &'static str {
+        match self {
+            Self::Layout => "Layout",
+            Self::Feel => "Feel",
+            Self::More => "More",
+        }
+    }
+}
+
+/// What the command line asks for.
+#[derive(Debug)]
+pub struct Options {
+    from_joystick: bool,
+    pad: PadSize,
+    page: Page,
+}
+
+impl Options {
+    pub fn from_args(args: impl Iterator<Item = String>) -> Self {
+        let mut options = Self {
+            from_joystick: false,
+            pad: PadSize::TYPICAL,
+            page: Page::default(),
+        };
+        for arg in args {
+            match arg.split_once('=') {
+                None if arg == "--from-joystick" => options.from_joystick = true,
+                Some(("--pad", size)) => options.pad = parse_size(size).unwrap_or(options.pad),
+                Some(("--page", name)) => {
+                    let named = |page: &Page| page.title().eq_ignore_ascii_case(name);
+                    options.page = Page::ALL.into_iter().find(named).unwrap_or_default();
+                }
+                _ => {}
+            }
+        }
+        options
+    }
+}
+
+fn parse_size(size: &str) -> Option<PadSize> {
+    let (width, height) = size.split_once('x')?;
+    let millimeters = |text: &str| text.parse().ok().filter(|&mm: &f32| mm >= 1.0);
+    Some(PadSize {
+        width_mm: millimeters(width)?,
+        height_mm: millimeters(height)?,
+    })
+}
+
+pub fn run(asked: Options) -> ExitCode {
     // Never returns normally: see the end.
     let logs = padpilot_logging::logs_dir();
     let Ok(log_guard) = padpilot_logging::init(&logs, "settings", Level::INFO) else {
@@ -34,7 +99,7 @@ pub fn run(from_joystick: bool) -> ExitCode {
     };
     let path = padpilot_logging::config_path();
     let (config, problem) = read(&path);
-    info!(target: "settings", path = %path.display(), ?config, ?problem, from_joystick, "settings window started");
+    info!(target: "settings", path = %path.display(), ?config, ?problem, ?asked, "settings window started");
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -52,6 +117,8 @@ pub fn run(from_joystick: bool) -> ExitCode {
         config,
         problem,
         unsaved_since: None,
+        page: asked.page,
+        preview: Preview::new(asked.pad),
     };
     let result = eframe::run_native(
         "PadPilot settings",
@@ -59,7 +126,7 @@ pub fn run(from_joystick: bool) -> ExitCode {
         Box::new(|creation| {
             large_style(&creation.egui_ctx);
             center_on_cursor_screen(creation);
-            if from_joystick {
+            if asked.from_joystick {
                 listen(creation.egui_ctx.clone());
             }
             Ok(Box::new(window))
@@ -88,6 +155,8 @@ struct SettingsWindow {
     /// What was wrong with the file when the window opened.
     problem: Option<String>,
     unsaved_since: Option<Instant>,
+    page: Page,
+    preview: Preview,
 }
 
 /// Follows the joystick on a separate thread: comes to the front when asked,
@@ -179,83 +248,51 @@ impl eframe::App for SettingsWindow {
 
 impl SettingsWindow {
     fn controls(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(8.0);
         if let Some(problem) = &self.problem {
             ui.colored_label(
                 ui.visuals().warn_fg_color,
                 format!("config.toml has a mistake and was not used:\n{problem}\nChanging a setting rewrites the file."),
             );
-            ui.add_space(12.0);
         }
-
-        let stick = self.config.stick;
-        let mut travel = stick.full_travel();
-        let mut dead_zone = stick.dead_zone() * 100.0;
-        let mut lift = stick.lift_behavior();
-
-        heading(ui, "Sensitivity");
-        ui.label("Finger travel from the center to 100%. Smaller is sharper.");
         ui.horizontal(|ui| {
-            ui.add(
-                egui::Slider::new(&mut travel, TRAVEL_MM)
-                    .step_by(0.5)
-                    .show_value(false),
-            );
-            ui.label(format!("{travel:.1} mm"));
-        });
-        ui.add_space(16.0);
-
-        heading(ui, "Dead zone");
-        ui.label("The part around the center that does nothing.");
-        ui.horizontal(|ui| {
-            ui.add(
-                egui::Slider::new(&mut dead_zone, DEAD_ZONE_PERCENT)
-                    .step_by(1.0)
-                    .show_value(false),
-            );
-            ui.label(format!("{dead_zone:.0} %"));
-        });
-        ui.add_space(16.0);
-
-        heading(ui, "When you lift your finger");
-        ui.horizontal(|ui| {
-            big_choice(ui, &mut lift, LiftBehavior::ReturnToCenter, "Spring back");
-            big_choice(ui, &mut lift, LiftBehavior::HoldPosition, "Hold position");
-        });
-        ui.add_space(16.0);
-
-        if let Ok(changed) = StickSettings::new(lift, travel, dead_zone / 100.0) {
-            self.config.stick = changed;
-        }
-
-        heading(ui, "Log detail");
-        ui.label("Takes effect the next time PadPilot starts.");
-        ui.horizontal(|ui| {
-            let level = &mut self.config.log_level;
-            big_choice(ui, level, LogLevel::Warn, "Problems");
-            big_choice(ui, level, LogLevel::Info, "Normal");
-            big_choice(ui, level, LogLevel::Debug, "Detailed");
-            big_choice(ui, level, LogLevel::Trace, "Everything");
-        });
-        ui.add_space(24.0);
-
-        ui.horizontal(|ui| {
-            if ui
-                .add_sized([200.0, 44.0], egui::Button::new("Open logs folder"))
-                .clicked()
-            {
-                self.open_logs();
-            }
-            if ui
-                .add_sized([200.0, 44.0], egui::Button::new("Restore defaults"))
-                .clicked()
-            {
-                info!(target: "settings", "defaults restored");
-                self.config = Config::default();
+            for page in Page::ALL {
+                let tab = egui::Button::selectable(self.page == page, page.title())
+                    .min_size(Vec2::new(120.0, 44.0));
+                if ui.add(tab).clicked() {
+                    self.page = page;
+                }
             }
         });
-        ui.add_space(16.0);
-        ui.label(RichText::new("Changes apply to the joystick right away.").weak());
+        ui.separator();
+        ui.horizontal_top(|ui| {
+            ui.allocate_ui_with_layout(
+                Vec2::new(CONTROLS_WIDTH, ui.available_height()),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    ui.set_width(CONTROLS_WIDTH);
+                    egui::ScrollArea::vertical()
+                        .id_salt(self.page.title())
+                        .show(ui, |ui| self.page(ui));
+                },
+            );
+            ui.add_space(8.0);
+            ui.vertical(|ui| self.preview.show(ui, &mut self.config));
+        });
+    }
+
+    fn page(&mut self, ui: &mut egui::Ui) {
+        match self.page {
+            Page::Layout => pages::layout(ui, &mut self.config, self.preview.pad),
+            Page::Feel => pages::feel(ui, &mut self.config),
+            Page::More => match pages::more(ui, &mut self.config) {
+                Some(pages::Action::OpenLogs) => self.open_logs(),
+                Some(pages::Action::RestoreDefaults) => {
+                    info!(target: "settings", "defaults restored");
+                    self.config = Config::default();
+                }
+                None => {}
+            },
+        }
     }
 
     /// Writes the settings into the file as it is now, keeping its comments.
@@ -312,22 +349,10 @@ fn icon() -> Arc<egui::IconData> {
     })
 }
 
-fn heading(ui: &mut egui::Ui, text: &str) {
-    ui.label(RichText::new(text).heading());
-}
-
-/// A wide button that stays highlighted while its choice is selected.
-fn big_choice<T: PartialEq + Copy>(ui: &mut egui::Ui, current: &mut T, choice: T, text: &str) {
-    let selected = *current == choice;
-    let button = egui::Button::selectable(selected, text).min_size(Vec2::new(96.0, 44.0));
-    if ui.add(button).clicked() {
-        *current = choice;
-    }
-}
-
 /// Larger text and targets than egui's defaults, for a trackpad.
 fn large_style(ctx: &egui::Context) {
     ctx.all_styles_mut(|style| {
+        style.visuals.selection.bg_fill = egui::Color32::from_rgb(24, 98, 184);
         style.text_styles = [
             (TextStyle::Heading, FontId::proportional(22.0)),
             (TextStyle::Body, FontId::proportional(17.0)),

@@ -7,9 +7,7 @@ use std::io::Write;
 
 use padpilot_core::action_rpg::PadSettings;
 use padpilot_core::fingers::{Finger, Job, Phase, Side};
-use padpilot_core::overlay::layout::{
-    DEFAULT_JOYSTICK_SIDE, DEFAULT_PAD_WIDTH, Layout, Shape,
-};
+use padpilot_core::overlay::layout::{DEFAULT_JOYSTICK_SIDE, DEFAULT_PAD_WIDTH, Layout, Shape};
 use padpilot_core::overlay::model::Mode;
 use padpilot_core::overlay::paint::{Canvas, paint};
 use padpilot_core::stick::{Deflection, Point};

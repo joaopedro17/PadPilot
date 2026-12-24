@@ -1,0 +1,193 @@
+//! The three pages of settings.
+
+use std::ops::RangeInclusive;
+
+use eframe::egui::{self, RichText, Vec2};
+use padpilot_core::action_rpg::{BUTTONS, GameType, LINE_WIDTH_MM, PadSettings, Press};
+use padpilot_core::config::{Config, LogLevel};
+use padpilot_core::fingers::Side;
+use padpilot_core::stick::{LiftBehavior, StickSettings};
+use padpilot_core::touchpad::PadSize;
+
+use super::pictures::{self, Picture};
+
+const TRAVEL_MM: RangeInclusive<f32> = 3.0..=30.0;
+const DEAD_ZONE_PERCENT: RangeInclusive<f32> = 0.0..=30.0;
+
+pub enum Action {
+    OpenLogs,
+    RestoreDefaults,
+}
+
+pub fn layout(ui: &mut egui::Ui, config: &mut Config, size: PadSize) {
+    heading(ui, "Game type");
+    ui.horizontal(|ui| {
+        let game = &mut config.game_type;
+        let pad = config.action_rpg.pad(size);
+        pictures::choice(ui, 2, game, GameType::Racing, "Racing", &Picture::Joystick);
+        let picture = Picture::Playing(pad);
+        pictures::choice(ui, 2, game, GameType::ActionRpg, "Action RPG", &picture);
+    });
+    if config.game_type == GameType::Racing {
+        ui.add_space(8.0);
+        ui.label("One finger steers a round joystick, for racing games.");
+        return;
+    }
+
+    let current = config.action_rpg;
+    let pad = &mut config.action_rpg;
+    let with = |change: &dyn Fn(&mut PadSettings)| {
+        let mut changed = current;
+        change(&mut changed);
+        Picture::Pad(changed.pad(size))
+    };
+
+    heading(ui, "Where the buttons are");
+    ui.horizontal(|ui| {
+        for (side, text) in [
+            (Side::Left, "Left"),
+            (Side::Right, "Right"),
+            (Side::Top, "Top"),
+            (Side::Bottom, "Bottom"),
+        ] {
+            let picture = with(&|pad| pad.side = side);
+            pictures::choice(ui, 4, &mut pad.side, side, text, &picture);
+        }
+    });
+
+    heading(ui, "How many buttons");
+    ui.horizontal(|ui| {
+        for buttons in BUTTONS {
+            let picture = with(&|pad| pad.buttons = buttons);
+            let text = buttons.to_string();
+            pictures::choice(ui, 4, &mut pad.buttons, buttons, &text, &picture);
+        }
+    });
+
+    heading(ui, "Button size");
+    ui.horizontal(|ui| {
+        for (bigger, text) in [(false, "All the same"), (true, "Bigger attack (A)")] {
+            let picture = with(&|pad| pad.bigger_attack = bigger);
+            pictures::choice(ui, 2, &mut pad.bigger_attack, bigger, text, &picture);
+        }
+    });
+
+    heading(ui, "Width of the line");
+    slider(ui, &mut pad.line_width_mm, LINE_WIDTH_MM, 1.0, |mm| {
+        format!("{mm:.0} mm")
+    });
+}
+
+pub fn feel(ui: &mut egui::Ui, config: &mut Config) {
+    let is_racing = config.game_type == GameType::Racing;
+    let stick = config.stick;
+    let mut travel = stick.full_travel();
+    let mut dead_zone = stick.dead_zone() * 100.0;
+    let mut racing_lift = stick.lift_behavior();
+
+    if !is_racing {
+        let press = &mut config.action_rpg.press;
+        heading(ui, "How to press a button");
+        ui.horizontal(|ui| {
+            for (choice, text) in [
+                (Press::Tap, "Single tap"),
+                (Press::DoubleTap, "Double tap"),
+                (Press::SlideAndLift, "Slide and lift"),
+            ] {
+                pictures::choice(ui, 3, press, choice, text, &Picture::Press(choice));
+            }
+        });
+        ui.label(match press {
+            Press::Tap => "Touch a button to press it. It stays pressed until you lift.",
+            Press::DoubleTap => "Touch a button twice to press it. Avoids presses by accident.",
+            Press::SlideAndLift => {
+                "Slide to the button you want, then lift to press it. It cannot be held down."
+            }
+        });
+    }
+
+    heading(ui, "When you lift your finger");
+    let (lift, texts) = if is_racing {
+        (&mut racing_lift, ["Spring back", "Hold position"])
+    } else {
+        let lift = &mut config.action_rpg.lift_behavior;
+        (lift, ["Stop", "Keep running"])
+    };
+    ui.horizontal(|ui| {
+        for (choice, text) in [LiftBehavior::ReturnToCenter, LiftBehavior::HoldPosition]
+            .into_iter()
+            .zip(texts)
+        {
+            pictures::choice(ui, 2, lift, choice, text, &Picture::Lift(choice));
+        }
+    });
+
+    heading(ui, "Sensitivity");
+    ui.label("Finger travel from the center to 100%. Smaller is sharper.");
+    slider(ui, &mut travel, TRAVEL_MM, 0.5, |mm| format!("{mm:.1} mm"));
+
+    heading(ui, "Dead zone");
+    ui.label("The part around the center that does nothing.");
+    slider(ui, &mut dead_zone, DEAD_ZONE_PERCENT, 1.0, |percent| {
+        format!("{percent:.0} %")
+    });
+
+    if let Ok(changed) = StickSettings::new(racing_lift, travel, dead_zone / 100.0) {
+        config.stick = changed;
+    }
+}
+
+pub fn more(ui: &mut egui::Ui, config: &mut Config) -> Option<Action> {
+    heading(ui, "Log detail");
+    ui.label("Takes effect the next time PadPilot starts.");
+    ui.horizontal_wrapped(|ui| {
+        for (level, text) in [
+            (LogLevel::Warn, "Problems"),
+            (LogLevel::Info, "Normal"),
+            (LogLevel::Debug, "Detailed"),
+            (LogLevel::Trace, "Everything"),
+        ] {
+            let selected = config.log_level == level;
+            let button = egui::Button::selectable(selected, text).min_size(Vec2::new(160.0, 44.0));
+            if ui.add(button).clicked() {
+                config.log_level = level;
+            }
+        }
+    });
+    ui.add_space(24.0);
+    let mut action = None;
+    for (text, asked) in [
+        ("Open logs folder", Action::OpenLogs),
+        ("Restore defaults", Action::RestoreDefaults),
+    ] {
+        if ui
+            .add_sized([220.0, 44.0], egui::Button::new(text))
+            .clicked()
+        {
+            action = Some(asked);
+        }
+    }
+    action
+}
+
+fn heading(ui: &mut egui::Ui, text: &str) {
+    ui.add_space(6.0);
+    ui.label(RichText::new(text).heading());
+}
+
+fn slider(
+    ui: &mut egui::Ui,
+    current: &mut f32,
+    range: RangeInclusive<f32>,
+    step: f64,
+    text: impl Fn(f32) -> String,
+) {
+    ui.horizontal(|ui| {
+        ui.add(
+            egui::Slider::new(current, range)
+                .step_by(step)
+                .show_value(false),
+        );
+        ui.label(text(*current));
+    });
+}

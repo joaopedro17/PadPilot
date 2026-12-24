@@ -127,6 +127,8 @@ fn assigning_changes_the_button_that_is_shown() {
     assert_eq!(pad.labels[..3], [PadButton::A, PadButton::B, PadButton::Lt]);
     settings.assign(9, PadButton::Rt);
     assert_eq!(settings.pad(SIZE), pad);
+    settings.assign(0, PadButton::Lb);
+    assert_eq!(settings.pad(SIZE).labels[0], PadButton::Lb);
 }
 
 #[test]

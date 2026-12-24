@@ -8,9 +8,10 @@ use std::ops::ControlFlow;
 use std::process::ExitCode;
 use std::time::Duration;
 
+use padpilot_core::action_rpg::PadSettings;
+use padpilot_core::config::Config;
 use padpilot_core::fingers::{Finger, Fingers, Job, Phase};
 use padpilot_core::gamepad::{GamepadState, racing_state};
-use padpilot_core::overlay::layout::Pad;
 use padpilot_core::stick::{Deflection, Stick, StickSettings};
 use padpilot_core::touchpad::PadSize;
 use tracing::{Level, debug, error, info, trace};
@@ -30,7 +31,7 @@ Usage:
                                 mode has been on for the seconds (default 10),
                                 to check that the watchdog steps in
   padpilot pad [seconds]        show the touchpad window for action RPGs and the
-                                fingers on it, sending nothing to the game
+                                fingers on it, whatever the settings say
   padpilot throttle [seconds]   plug in the virtual controller and hold 50% throttle
   padpilot touchpad [seconds]   log every finger and the area it landed in
   padpilot drive [seconds]      drive the virtual controller from the touchpad
@@ -87,12 +88,12 @@ impl Command {
         }
     }
 
-    fn run(self, settings: StickSettings) -> Result<(), Error> {
+    fn run(self, config: Config) -> Result<(), Error> {
         match self {
             Self::Throttle(hold) => hold_half_throttle(hold),
-            Self::Touchpad(duration) => log_touches(duration),
-            Self::Drive(duration) => drive(duration, settings),
-            Self::Overlay(options) => overlay::run(options, settings),
+            Self::Touchpad(duration) => log_touches(duration, &config.action_rpg),
+            Self::Drive(duration) => drive(duration, config.stick),
+            Self::Overlay(options) => overlay::run(options, config),
         }
     }
 }
@@ -126,7 +127,7 @@ pub fn run(args: impl Iterator<Item = String>) -> ExitCode {
     println!("Logging to {}", logs.display());
 
     loaded.report();
-    let result = command.run(loaded.config.stick);
+    let result = command.run(loaded.config);
     if let Err(err) = &result {
         error!(target: "app", "{err}");
         eprintln!("Failed: {err}");
@@ -152,16 +153,18 @@ fn hold_half_throttle(hold: Duration) -> Result<(), Error> {
     Ok(())
 }
 
-fn log_touches(duration: Duration) -> Result<(), Error> {
+fn log_touches(duration: Duration, settings: &PadSettings) -> Result<(), Error> {
     println!(
         "Touch the touchpad. Reading for {} s...",
         duration.as_secs()
     );
-    let line = Pad::new(PadSize::TYPICAL).line;
+    let line = settings.pad(PadSize::TYPICAL).line;
     let mut fingers = Fingers::default();
     println!(
-        "Buttons are {} equal parts of the {:.0} mm along the left edge, 1 at the top.",
-        line.buttons, line.width_mm
+        "{} buttons on the {} edge, {:.0} mm wide, counted from the top or the left.",
+        line.buttons,
+        line.side.name(),
+        line.width_mm
     );
     let mut palms = HashSet::new();
     let mut size = None;

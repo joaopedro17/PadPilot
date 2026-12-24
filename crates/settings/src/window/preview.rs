@@ -1,0 +1,169 @@
+//! The large picture: the window exactly as it is drawn over the game. In
+//! action RPGs, clicking a button there changes what it does.
+
+use eframe::egui::{
+    self, Color32, ColorImage, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, TextureHandle,
+    TextureOptions, Vec2,
+};
+use padpilot_core::action_rpg::GameType;
+use padpilot_core::config::Config;
+use padpilot_core::fingers::Area;
+use padpilot_core::gamepad::PadButton;
+use padpilot_core::overlay::layout::Layout;
+use padpilot_core::overlay::model::Mode;
+use padpilot_core::overlay::paint::{Canvas, paint};
+use padpilot_core::stick::{Deflection, Point};
+use padpilot_core::touchpad::PadSize;
+
+use super::pictures::button_on;
+
+const WIDTH: f32 = 332.0;
+const JOYSTICK_SIDE: f32 = 260.0;
+const COLUMNS: usize = 4;
+
+pub struct Preview {
+    pub pad: PadSize,
+    /// The button whose action is being chosen.
+    selected: usize,
+    /// What the picture was drawn for.
+    drawn: Option<(Layout, TextureHandle)>,
+}
+
+impl Preview {
+    pub fn new(pad: PadSize) -> Self {
+        Self {
+            pad,
+            selected: 0,
+            drawn: None,
+        }
+    }
+
+    pub fn show(&mut self, ui: &mut egui::Ui, config: &mut Config) {
+        ui.set_width(WIDTH);
+        let scale = ui.ctx().pixels_per_point();
+        if config.game_type == GameType::Racing {
+            self.picture(ui, Layout::new(JOYSTICK_SIDE, scale), Sense::hover());
+            ui.label(RichText::new("Changes apply right away.").weak());
+            return;
+        }
+
+        let pad = config.action_rpg.pad(self.pad);
+        self.selected = self.selected.min(pad.line.buttons - 1);
+        let response = self.picture(ui, Layout::pad(pad, WIDTH, scale), Sense::click());
+        // The pad is drawn 2 units inside its picture.
+        let body = response.rect.shrink(2.0);
+        let button_at = |at: Pos2| {
+            let mm =
+                (at - body.min) / body.size() * Vec2::new(self.pad.width_mm, self.pad.height_mm);
+            match pad.line.area_at(Point { x: mm.x, y: mm.y }, self.pad) {
+                Area::Button(button) => Some(button),
+                Area::Character => None,
+            }
+        };
+        let pointed_at = response.hover_pos().and_then(button_at);
+        if pointed_at.is_some() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        if response.clicked()
+            && let Some(button) = response.interact_pointer_pos().and_then(button_at)
+        {
+            self.selected = button;
+        }
+        let outline = |button, color| {
+            let rect = button_on(body, &pad, button).intersect(body.shrink(4.0));
+            let stroke = Stroke::new(2.5, color);
+            ui.painter()
+                .rect_stroke(rect, 5.0, stroke, StrokeKind::Inside);
+        };
+        if let Some(button) = pointed_at {
+            outline(button, Color32::GRAY);
+        }
+        outline(self.selected, Color32::WHITE);
+
+        ui.label("Click a button in the picture, then choose what it does:");
+        ui.spacing_mut().item_spacing = Vec2::splat(6.0);
+        ui.spacing_mut().button_padding = Vec2::new(2.0, 4.0);
+        let width = (WIDTH - 6.0 * (COLUMNS - 1) as f32) / COLUMNS as f32;
+        for row in PadButton::ALL.chunks(COLUMNS) {
+            ui.horizontal(|ui| {
+                for &action in row {
+                    let current = pad.labels[self.selected] == action;
+                    let text = RichText::new(title(action)).size(14.0);
+                    let button =
+                        egui::Button::selectable(current, text).min_size(Vec2::new(width, 40.0));
+                    if ui.add(button).clicked() {
+                        config.action_rpg.assign(self.selected, action);
+                    }
+                }
+            });
+        }
+        ui.label(RichText::new("Life is left on the D-pad. Changes apply right away.").weak());
+    }
+
+    /// Shows the window without its title bar.
+    fn picture(&mut self, ui: &mut egui::Ui, layout: Layout, sense: Sense) -> egui::Response {
+        if self
+            .drawn
+            .as_ref()
+            .is_none_or(|(drawn, _)| *drawn != layout)
+        {
+            let image = render(&layout);
+            let texture = ui
+                .ctx()
+                .load_texture("preview", image, TextureOptions::LINEAR);
+            self.drawn = Some((layout, texture));
+        }
+        let bar = layout.title_bar_height() as f32;
+        let (width, height) = (layout.width() as f32, layout.height() as f32);
+        let size = Vec2::new(width, height - bar) / layout.scale();
+        let (rect, response) = ui.allocate_exact_size(size, sense);
+        if let Some((_, texture)) = &self.drawn {
+            let below_bar = Rect::from_min_max(Pos2::new(0.0, bar / height), Pos2::new(1.0, 1.0));
+            ui.painter()
+                .image(texture.id(), rect, below_bar, Color32::WHITE);
+        }
+        response
+    }
+}
+
+fn render(layout: &Layout) -> ColorImage {
+    let (width, height) = (layout.width() as usize, layout.height() as usize);
+    let mut pixels = vec![0; width * height];
+    let mut canvas = Canvas {
+        width,
+        height,
+        pixels: &mut pixels,
+    };
+    paint(
+        &mut canvas,
+        layout,
+        Mode::Joystick,
+        Deflection::NEUTRAL,
+        &[],
+    );
+    let colors = pixels
+        .iter()
+        .map(|pixel| {
+            let [a, r, g, b] = pixel.to_be_bytes();
+            Color32::from_rgba_premultiplied(r, g, b, a)
+        })
+        .collect();
+    ColorImage::new([width, height], colors)
+}
+
+fn title(action: PadButton) -> &'static str {
+    match action {
+        PadButton::A => "A",
+        PadButton::B => "B",
+        PadButton::X => "X",
+        PadButton::Y => "Y",
+        PadButton::Lb => "LB",
+        PadButton::Rb => "RB",
+        PadButton::Lt => "LT",
+        PadButton::Rt => "RT",
+        PadButton::Life => "Life",
+        PadButton::DpadRight => "D-pad right",
+        PadButton::DpadUp => "D-pad up",
+        PadButton::DpadDown => "D-pad down",
+    }
+}
