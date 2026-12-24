@@ -16,7 +16,8 @@ the touchpad become an ordinary Xbox controller for the game. There are two game
 - **Racing** (made for Forza Horizon): slide up for throttle, down for brake, sideways to
   steer.
 - **Action RPG** (made for Path of Exile 2): one finger runs the character in any direction,
-  and a line of buttons along an edge of the touchpad attacks, dodges and drinks flasks.
+  and buttons on the touchpad, in a line or wherever you put them, attack, dodge and drink
+  flasks.
 
 How far the finger has to travel is adjustable, so even a very small range of motion can
 reach full throttle, full lock or full running speed.
@@ -71,14 +72,14 @@ where the buttons are.
 
 1. Start the game and click into it.
 2. **Right-click the window.** Its border turns blue: this is joystick mode.
-3. Put a finger anywhere outside the line of buttons and slide. Where it lands is the
+3. Put a finger anywhere outside the buttons and slide. Where it lands is the
    center; the blue line shows where the character runs and how hard. Lift it to stop.
-4. Touch the buttons on the line with another finger, while the character keeps running.
+4. Touch the buttons with another finger, while the character keeps running.
 5. To leave, **lift every finger**, then right-click with a **two-finger tap away from the
    buttons**.
 
 If two fingers at a time are hard, choose **Keep running** in the settings. The character
-goes on when you lift, so the same finger can press a button; touch outside the line to stop.
+goes on when you lift, so the same finger can press a button; touch outside the buttons to stop.
 
 There are 3 to 6 buttons, and each can be any of these: A, B, X, Y, LB, RB, LT, RT, Life
 (left on the D-pad, the life flask in Path of Exile 2) and the D-pad's other directions. One
@@ -131,10 +132,14 @@ For both game types, each with its own values:
 
 For Action RPG only:
 
-- **The line of buttons**: which edge of the touchpad, how many buttons, how wide, a bigger
-  attack button, and what each button does.
+- **Where the buttons are**: in a line along one edge of the touchpad, or **Free**.
+  - In a line, you choose the edge, how many buttons, how wide, and a bigger attack button.
+  - With Free, click a button in the picture and then its new place, and give each one its
+    own size. Buttons cannot overlap, and enough space always stays free to run the
+    character and to leave joystick mode.
+- **What each button does**: click it in the picture and choose.
 - **How to press a button**: a single tap, a double tap against presses by accident, or
-  sliding along the line and lifting on the button.
+  sliding over the buttons and lifting on the one you want.
 - **Acceleration**: the further the finger slides, the more each millimeter counts, so a
   short slide reaches full speed (default off).
 
@@ -206,9 +211,8 @@ kind of driver is also used by macro and cheating tools. So:
 - In Racing, an accidental right-click leaves joystick mode mid-race.
 - In Action RPG, a palm that the touchpad takes for a finger can press a button, or keep a
   right-click from leaving joystick mode until it is lifted.
-- In Action RPG with the buttons at the bottom or on the right, pressing the touchpad's
-  bottom-right corner lands on a button, so it does not leave joystick mode. Use a
-  two-finger tap.
+- In Action RPG with a button in the touchpad's bottom-right corner, pressing
+  that corner does not leave joystick mode. Use a two-finger tap away from the buttons.
 
 ## Contributing
 

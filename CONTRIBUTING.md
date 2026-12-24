@@ -29,7 +29,8 @@ crates/
   core/       all the logic, with no Windows code: tested on any system
     src/stick.rs         finger movement → stick position (sensitivity, acceleration, lift)
     src/fingers.rs       every finger and its job: the character, a button, or none
-    src/presses.rs       fingers on the line → presses (tap, double tap, slide and lift)
+    src/free_buttons.rs  buttons placed by the user, and what keeps them apart
+    src/presses.rs       fingers on the buttons → presses (tap, double tap, slide and lift)
     src/taps.rs          which right-clicks come from playing and are ignored
     src/action_rpg.rs    the settings of the Action RPG game type
     src/gamepad.rs       stick and buttons → controller, for each game type
@@ -124,7 +125,7 @@ change must never weaken these:
 
 - In Racing, right-click always leaves joystick mode.
 - In Action RPG, right-click always leaves joystick mode once every finger is lifted. It is
-  ignored only when it comes from the button line, or while a finger was already down or
+  ignored only when it comes from a button, or while a finger was already down or
   running the character. Fingers the touchpad stops reporting count as lifted.
 - Leaving joystick mode, for any reason, frees the cursor and returns the controller
   to neutral.
@@ -132,6 +133,8 @@ change must never weaken these:
 - The watchdog frees the cursor and ends PadPilot when the heartbeat stops. Anything
   that can block the window's thread for long (file access, waiting on another
   process) does not belong on it.
+- Free buttons always leave a part of the touchpad large enough for the two-finger tap that
+  leaves joystick mode.
 - Nothing in joystick mode can close, move or resize the window.
 
 If your change touches joystick mode, the cursor lock, the controller or the watchdog,
