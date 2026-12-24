@@ -3,12 +3,15 @@
 //! Without arguments PadPilot shows the on-screen joystick. The other
 //! commands test one piece at a time, for checking a new machine.
 
+use std::collections::HashSet;
 use std::ops::ControlFlow;
 use std::process::ExitCode;
 use std::time::Duration;
 
+use padpilot_core::fingers::{ButtonLine, Finger, Fingers, Job, Phase, Side};
 use padpilot_core::gamepad::{GamepadState, racing_state};
-use padpilot_core::stick::{Contact, Deflection, Stick, StickSettings};
+use padpilot_core::stick::{Deflection, Stick, StickSettings};
+use padpilot_core::touchpad::PadSize;
 use tracing::{Level, debug, error, info, trace};
 use windows::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
 
@@ -26,13 +29,19 @@ Usage:
                                 mode has been on for the seconds (default 10),
                                 to check that the watchdog steps in
   padpilot throttle [seconds]   plug in the virtual controller and hold 50% throttle
-  padpilot touchpad [seconds]   log finger touch-down, movement and lift
+  padpilot touchpad [seconds]   log every finger and the area it landed in
   padpilot drive [seconds]      drive the virtual controller from the touchpad
 
 Seconds default to 30 for the test commands.";
 
 const DEFAULT_SECONDS: u64 = 30;
 const FREEZE_AFTER_SECONDS: u64 = 10;
+/// The button line the touchpad test shows.
+const TEST_LINE: ButtonLine = ButtonLine {
+    side: Side::Left,
+    buttons: 6,
+    width_mm: 16.0,
+};
 
 #[derive(Debug, Clone, Copy)]
 enum Command {
@@ -146,28 +155,58 @@ fn log_touches(duration: Duration) -> Result<(), Error> {
         "Touch the touchpad. Reading for {} s...",
         duration.as_secs()
     );
-    let mut touching = false;
-    let mut moves = 0u32;
-    touchpad::listen(Some(duration), |contact| {
-        match contact {
-            Contact::Touching(at) if !touching => {
-                touching = true;
-                moves = 0;
-                debug!(target: "reader", x_mm = at.x, y_mm = at.y, "touch down");
-                println!("touch down at {:6.1} mm, {:6.1} mm", at.x, at.y);
+    println!(
+        "Buttons are {} equal parts of the {:.0} mm along the left edge, 1 at the top.",
+        TEST_LINE.buttons, TEST_LINE.width_mm
+    );
+    let mut fingers = Fingers::default();
+    let mut palms = HashSet::new();
+    let mut size = None;
+    touchpad::listen(Some(duration), |frame| {
+        if size != Some(frame.size) {
+            size = Some(frame.size);
+            let PadSize {
+                width_mm,
+                height_mm,
+            } = frame.size;
+            println!("touchpad is {width_mm:.0} x {height_mm:.0} mm");
+        }
+        for finger in fingers.frame(frame.contacts, |at| TEST_LINE.area_at(at, frame.size)) {
+            log_finger(finger);
+            if finger.phase == Phase::Lifted {
+                palms.remove(&finger.id);
             }
-            Contact::Touching(at) => {
-                moves += 1;
-                trace!(target: "reader", x_mm = at.x, y_mm = at.y, "move");
-            }
-            Contact::Lifted => {
-                touching = false;
-                debug!(target: "reader", moves, "lift");
-                println!("lift after {moves} moves");
+        }
+        for contact in frame.contacts.iter().filter(|c| c.tip && c.palm) {
+            if palms.insert(contact.id) {
+                debug!(target: "reader", id = contact.id, "palm");
+                println!("finger {}: the touchpad says this is a palm", contact.id);
             }
         }
         ControlFlow::Continue(())
     })
+}
+
+fn log_finger(finger: &Finger) {
+    let Finger { id, job, phase, at } = *finger;
+    let job = match job {
+        Job::Character => "character".to_owned(),
+        Job::Button(index) => format!("button {}", index + 1),
+        Job::Ignored => "ignored".to_owned(),
+    };
+    let verb = match phase {
+        Phase::Landed => "lands",
+        Phase::Lifted => "lifts",
+        Phase::Down => {
+            trace!(target: "reader", id, job, x_mm = at.x, y_mm = at.y, "down");
+            return;
+        }
+    };
+    debug!(target: "reader", id, job, x_mm = at.x, y_mm = at.y, "{verb}");
+    println!(
+        "finger {id} {verb}: {job} at {:.1} mm, {:.1} mm",
+        at.x, at.y
+    );
 }
 
 /// Finger movement deflects the stick; the stick drives the controller.
@@ -179,7 +218,10 @@ fn drive(duration: Duration, settings: StickSettings) -> Result<(), Error> {
     println!("Slide up for throttle, down for brake, sideways to steer. Lift to release.");
 
     let mut failure = None;
-    touchpad::listen(Some(duration), |contact| {
+    touchpad::listen(Some(duration), |frame| {
+        let Some(contact) = frame.first else {
+            return ControlFlow::Continue(());
+        };
         stick.apply(contact);
         let state = racing_state(stick.output());
         trace!(target: "stick", ?contact, ?state, "update");

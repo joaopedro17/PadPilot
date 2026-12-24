@@ -9,6 +9,8 @@ pub struct RawContact {
     pub id: u32,
     /// Tip switch: the finger is on the surface.
     pub tip: bool,
+    /// The pad does not think this is a finger, such as a resting palm.
+    pub palm: bool,
     pub position: Point,
 }
 
@@ -80,12 +82,21 @@ impl AxisRange {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PadSize {
+    pub width_mm: f32,
+    pub height_mm: f32,
+}
+
 /// Converts device counts to millimeters, so the stick feels the same on
 /// every touchpad.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PadScale {
     pub x_mm_per_count: f32,
     pub y_mm_per_count: f32,
+    x_origin: i32,
+    y_origin: i32,
+    pub size: PadSize,
     /// False when the device did not state its size and a width was assumed.
     pub measured: bool,
 }
@@ -95,27 +106,31 @@ pub const ASSUMED_PAD_WIDTH_MM: f32 = 100.0;
 
 impl PadScale {
     pub fn new(x: AxisRange, y: AxisRange) -> Self {
-        match (x.mm_per_count(), y.mm_per_count()) {
-            (Some(x_mm_per_count), Some(y_mm_per_count)) => Self {
-                x_mm_per_count,
-                y_mm_per_count,
-                measured: true,
-            },
+        let (x_mm_per_count, y_mm_per_count, measured) = match (x.mm_per_count(), y.mm_per_count())
+        {
+            (Some(x_mm), Some(y_mm)) => (x_mm, y_mm, true),
             _ => {
                 let mm_per_count = ASSUMED_PAD_WIDTH_MM / x.counts().unwrap_or(1.0);
-                Self {
-                    x_mm_per_count: mm_per_count,
-                    y_mm_per_count: mm_per_count,
-                    measured: false,
-                }
+                (mm_per_count, mm_per_count, false)
             }
+        };
+        Self {
+            x_mm_per_count,
+            y_mm_per_count,
+            x_origin: x.logical_min,
+            y_origin: y.logical_min,
+            size: PadSize {
+                width_mm: x.counts().unwrap_or(1.0) * x_mm_per_count,
+                height_mm: y.counts().unwrap_or(1.0) * y_mm_per_count,
+            },
+            measured,
         }
     }
 
     pub fn point(&self, x_counts: u32, y_counts: u32) -> Point {
         Point {
-            x: x_counts as f32 * self.x_mm_per_count,
-            y: y_counts as f32 * self.y_mm_per_count,
+            x: (x_counts as f32 - self.x_origin as f32) * self.x_mm_per_count,
+            y: (y_counts as f32 - self.y_origin as f32) * self.y_mm_per_count,
         }
     }
 }

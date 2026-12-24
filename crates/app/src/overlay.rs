@@ -605,7 +605,10 @@ impl State {
         let mut latest = None;
         let mut last_contact = None;
         let model = &mut self.model;
-        let _ = self.reader.input(input, &mut |contact| {
+        let _ = self.reader.input(input, &mut |frame| {
+            let Some(contact) = frame.first else {
+                return ControlFlow::Continue(());
+            };
             last_contact = Some(contact);
             if let Some(state) = model.contact(contact) {
                 trace!(target: "stick", ?contact, ?state, "update");

@@ -6,7 +6,7 @@ use std::ops::ControlFlow;
 use std::time::Duration;
 
 use padpilot_core::stick::Contact;
-use padpilot_core::touchpad::{FirstContact, FrameAssembler, RawContact};
+use padpilot_core::touchpad::{FirstContact, FrameAssembler, PadSize, RawContact};
 use tracing::{info, warn};
 use windows::Win32::Foundation::{HANDLE, HWND};
 use windows::Win32::UI::Input::{
@@ -28,11 +28,19 @@ const STOP_TIMER: usize = 1;
 const PAGE_GENERIC_DESKTOP: u16 = 0x01;
 const USAGE_MOUSE: u16 = 0x02;
 
-/// Calls `on_contact` for the first finger on the touchpad, from this thread,
+/// Every finger on the touchpad at one moment.
+pub struct PadFrame<'a> {
+    pub contacts: &'a [RawContact],
+    /// The first finger that landed, the only one that steers in racing games.
+    pub first: Option<Contact>,
+    pub size: PadSize,
+}
+
+/// Calls `on_frame` for everything the touchpad reports, from this thread,
 /// until it asks to stop or `duration` has passed (forever when `None`).
 pub fn listen(
     duration: Option<Duration>,
-    mut on_contact: impl FnMut(Contact) -> ControlFlow<()>,
+    mut on_frame: impl FnMut(PadFrame) -> ControlFlow<()>,
 ) -> Result<(), Error> {
     let window = Window::create()?;
     let mut reader = Reader::attach(window.0)?;
@@ -53,7 +61,7 @@ pub fn listen(
         match message.message {
             WM_INPUT => {
                 let input = HRAWINPUT(message.lParam.0 as _);
-                if reader.input(input, &mut on_contact).is_break() {
+                if reader.input(input, &mut on_frame).is_break() {
                     break;
                 }
             }
@@ -140,11 +148,11 @@ impl Reader {
         Ok(Self::default())
     }
 
-    /// Handles one `WM_INPUT`, calling `on_contact` for the first finger.
+    /// Handles one `WM_INPUT`, calling `on_frame` for each complete frame.
     pub fn input(
         &mut self,
         input: HRAWINPUT,
-        on_contact: &mut impl FnMut(Contact) -> ControlFlow<()>,
+        on_frame: &mut impl FnMut(PadFrame) -> ControlFlow<()>,
     ) -> ControlFlow<()> {
         let Some((device, reports, report_size)) = read_event(input, &mut self.event) else {
             return ControlFlow::Continue(());
@@ -169,9 +177,11 @@ impl Reader {
             let Some(frame) = known.assembler.report(contact_count, &self.slots) else {
                 continue;
             };
-            if let Some(contact) = known.first.frame(frame) {
-                on_contact(contact)?;
-            }
+            on_frame(PadFrame {
+                contacts: frame,
+                first: known.first.frame(frame),
+                size: known.layout.scale().size,
+            })?;
         }
         ControlFlow::Continue(())
     }
@@ -254,6 +264,8 @@ fn log_touchpads() -> usize {
                     finger_slots = layout.slot_count(),
                     x_mm_per_count = scale.x_mm_per_count,
                     y_mm_per_count = scale.y_mm_per_count,
+                    width_mm = scale.size.width_mm,
+                    height_mm = scale.size.height_mm,
                     size_measured = scale.measured,
                     "Precision Touchpad detected"
                 );

@@ -2,6 +2,7 @@
 //! operating system API, so everything is testable without hardware.
 
 pub mod config;
+pub mod fingers;
 pub mod gamepad;
 pub mod overlay;
 pub mod stall;
