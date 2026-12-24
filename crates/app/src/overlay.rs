@@ -25,12 +25,12 @@ use std::time::{Duration, Instant};
 
 use padpilot_core::action_rpg::{GameType, Press};
 use padpilot_core::config::Config;
-use padpilot_core::fingers::Fingers;
+use padpilot_core::fingers::{Fingers, MAX_BUTTONS, Phase};
 use padpilot_core::gamepad::GamepadState;
 use padpilot_core::overlay::layout::{Layout, Pad, Region, Shape};
 use padpilot_core::overlay::model::{Command, HitKind, Mode, Overlay};
-use padpilot_core::overlay::paint::Painter;
-use padpilot_core::stick::{Contact, StickSettings};
+use padpilot_core::overlay::paint::{Light, Painter};
+use padpilot_core::stick::{Contact, Deflection, StickSettings};
 use padpilot_core::touchpad::PadSize;
 use padpilot_core::watchdog::{HEARTBEAT_EVERY, Message};
 use padpilot_core::window_state::WindowState;
@@ -169,6 +169,7 @@ pub fn run(options: Options, config: Config) -> Result<(), Error> {
         pad_size,
         fingers: Fingers::default(),
         reported: Instant::now(),
+        logged: Default::default(),
         failsafe: Failsafe::start(),
         telemetry: None,
         stale_since: None,
@@ -268,6 +269,8 @@ struct State {
     fingers: Fingers,
     /// When the touchpad last reported.
     reported: Instant,
+    /// The buttons, and whether the character was running, as last logged.
+    logged: ([Light; MAX_BUTTONS], bool),
     failsafe: Failsafe,
     telemetry: Option<Telemetry>,
     /// `None` when it could not be started or went away.
@@ -310,7 +313,9 @@ impl State {
             debug!(target: "overlay", taps = ?self.model.taps(), ?now, "right-click ignored");
             return;
         }
+        let taps = self.model.taps().clone();
         if let Some(mode) = self.model.right_click(self.layout.region_at(x, y), now) {
+            debug!(target: "overlay", ?taps, ?now, ?mode, "right-click");
             self.mode_changed(mode);
         }
     }
@@ -446,7 +451,7 @@ impl State {
     /// Releases the buttons of short taps once the game had time to notice.
     fn release_tick(&mut self) {
         if let Some(state) = self.model.tick(Instant::now()) {
-            trace!(target: "stick", ?state, "button released");
+            self.stale_since.get_or_insert_with(Instant::now);
             self.send(state);
         }
         if !self.model.release_pending() {
@@ -455,11 +460,35 @@ impl State {
         }
     }
 
-    fn send(&mut self, state: GamepadState) {
-        self.stale_since.get_or_insert_with(Instant::now);
+    /// Returns whether the controller took it.
+    fn send(&mut self, state: GamepadState) -> bool {
+        self.log_play();
         if let Err(err) = self.pad.send(state) {
             error!(target: "controller", "{err}");
             self.leave_joystick_mode("the virtual controller failed");
+            return false;
+        }
+        true
+    }
+
+    /// Logs each change of the buttons, and when the character starts and
+    /// stops running.
+    fn log_play(&mut self) {
+        if !matches!(self.layout.shape(), Shape::Pad(_)) {
+            return;
+        }
+        let model = &self.model;
+        let is_running = model.knob() != Deflection::NEUTRAL;
+        let now = (model.touches(&[]).buttons, is_running);
+        if now != self.logged {
+            self.logged = now;
+            debug!(
+                target: "stick",
+                pressed = ?model.buttons(Light::Pressed),
+                aimed = ?model.buttons(Light::Aimed),
+                is_running,
+                "playing"
+            );
         }
     }
 
@@ -479,6 +508,7 @@ impl State {
         self.fingers.frame(&[], |at| pad.line.area_at(at, size));
         let now = Instant::now();
         if let Some(state) = self.model.fingers(self.fingers.all(), size, now) {
+            self.stale_since.get_or_insert_with(Instant::now);
             self.send(state);
         }
     }
@@ -556,6 +586,7 @@ impl State {
 
     fn mode_changed(&mut self, mode: Mode) {
         self.fingers = Fingers::default();
+        self.logged = Default::default();
         match mode {
             Mode::Joystick => {
                 self.end_resize();
@@ -576,13 +607,13 @@ impl State {
                 };
             }
             Mode::Normal => {
-                self.joystick_since = None;
+                let after = self.joystick_since.take().map(|since| since.elapsed());
                 self.game = None;
                 self.failsafe.disarm();
                 // SAFETY: as above. The timer may already be gone.
                 let _ = unsafe { KillTimer(Some(self.window), CAGE_TIMER) };
                 failsafe::release_cursor();
-                info!(target: "overlay", "left joystick mode, cursor lock released");
+                info!(target: "overlay", ?after, "left joystick mode, cursor lock released");
             }
         }
         // Entering and leaving both start from a released controller.
@@ -596,6 +627,7 @@ impl State {
     /// Joystick mode drives the game only while it is in front.
     fn focus_moved(&mut self, front: HWND) {
         if self.game.is_some_and(|game| game != front) {
+            info!(target: "overlay", front = focus::program_of(front), "another window");
             self.leave_joystick_mode("another window came to the front");
         }
     }
@@ -717,6 +749,8 @@ impl State {
         let started = Instant::now();
         let mut latest = None;
         let mut last_contact = None;
+        let mut moved = false;
+        let shown = (self.model.knob(), self.model.touches(&[]).buttons);
         let (model, fingers) = (&mut self.model, &mut self.fingers);
         let reported = &mut self.reported;
         let shape = *self.layout.shape();
@@ -728,6 +762,10 @@ impl State {
                     fingers.frame(frame.contacts, |at| pad.line.area_at(at, frame.size));
                     let state = model.fingers(fingers.all(), frame.size, Instant::now());
                     trace!(target: "stick", fingers = ?fingers.all(), ?state, "update");
+                    moved |= fingers.changed();
+                    for finger in fingers.all().iter().filter(|f| f.phase != Phase::Down) {
+                        debug!(target: "stick", id = finger.id, job = ?finger.job, x_mm = finger.at.x, y_mm = finger.at.y, "{:?}", finger.phase);
+                    }
                     latest = state.or(latest);
                 }
                 return ControlFlow::Continue(());
@@ -753,14 +791,14 @@ impl State {
         let Some(state) = latest else {
             return (last_contact, timing);
         };
-        let sending = Instant::now();
-        if let Err(err) = self.pad.send(state) {
-            error!(target: "controller", "{err}");
-            self.leave_joystick_mode("the virtual controller failed");
-            return (last_contact, timing);
+        // A resting finger is reported all the time, but looks the same.
+        if moved || shown != (self.model.knob(), self.model.touches(&[]).buttons) {
+            self.stale_since.get_or_insert_with(Instant::now);
         }
-        timing.send = Some(sending.elapsed());
-        self.stale_since.get_or_insert_with(Instant::now);
+        let sending = Instant::now();
+        if self.send(state) {
+            timing.send = Some(sending.elapsed());
+        }
         (last_contact, timing)
     }
 

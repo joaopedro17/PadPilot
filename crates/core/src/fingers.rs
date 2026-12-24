@@ -144,6 +144,7 @@ pub struct Finger {
 #[derive(Debug, Default)]
 pub struct Fingers {
     fingers: Vec<Finger>,
+    changed: bool,
 }
 
 impl Fingers {
@@ -151,15 +152,20 @@ impl Fingers {
     /// Fingers that landed in this frame come after the ones already there.
     pub fn frame(&mut self, contacts: &[RawContact], area_at: impl Fn(Point) -> Area) -> &[Finger] {
         self.fingers.retain(|finger| finger.phase != Phase::Lifted);
+        self.changed = false;
         for finger in &mut self.fingers {
             // A finger missing from the frame is treated as lifted: a missed
             // lift would leave a button pressed.
             match contacts.iter().find(|contact| contact.id == finger.id) {
                 Some(contact) if contact.tip => {
                     finger.phase = Phase::Down;
+                    self.changed |= finger.at != contact.position;
                     finger.at = contact.position;
                 }
-                _ => finger.phase = Phase::Lifted,
+                _ => {
+                    finger.phase = Phase::Lifted;
+                    self.changed = true;
+                }
             }
         }
         for contact in contacts.iter().filter(|contact| contact.tip) {
@@ -171,6 +177,7 @@ impl Fingers {
                 Area::Character if self.character_is_running() => Job::Ignored,
                 Area::Character => Job::Character,
             };
+            self.changed = true;
             self.fingers.push(Finger {
                 id: contact.id,
                 job,
@@ -184,6 +191,11 @@ impl Fingers {
     /// As of the last frame.
     pub fn all(&self) -> &[Finger] {
         &self.fingers
+    }
+
+    /// Whether a finger landed, moved or lifted in the last frame.
+    pub fn changed(&self) -> bool {
+        self.changed
     }
 
     /// Whether a finger was on the touchpad in the last frame.

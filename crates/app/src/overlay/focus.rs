@@ -59,13 +59,16 @@ pub fn describe(window: HWND) -> String {
     // SAFETY: the buffer outlives the call.
     let length = unsafe { GetWindowTextW(window, &mut title) }.max(0) as usize;
     let title = String::from_utf16_lossy(&title[..length]);
+    format!("{title:?} ({})", program_of(window))
+}
+
+/// Only `program.exe`: people share their logs, and the title of a window
+/// that is not the game may be private.
+pub fn program_of(window: HWND) -> String {
     let mut pid = 0;
     // SAFETY: `pid` outlives the call.
     unsafe { GetWindowThreadProcessId(window, Some(&mut pid)) };
-    format!(
-        "{title:?} ({})",
-        program(pid).unwrap_or_else(|| format!("pid {pid}"))
-    )
+    program(pid).unwrap_or_else(|| format!("pid {pid}"))
 }
 
 fn program(pid: u32) -> Option<String> {

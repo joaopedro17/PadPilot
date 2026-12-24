@@ -7,7 +7,7 @@ use super::layout::{Button, Pad, Region};
 use super::paint::{Light, Touches};
 use crate::action_rpg::Press;
 use crate::fingers::{Finger, Job, Phase};
-use crate::gamepad::{GamepadState, action_rpg_state, racing_state};
+use crate::gamepad::{GamepadState, PadButton, action_rpg_state, racing_state};
 use crate::presses::Presses;
 use crate::stick::{Contact, Deflection, Stick, StickSettings};
 use crate::taps::Taps;
@@ -219,13 +219,21 @@ impl Overlay {
         &self.taps
     }
 
+    /// The names of the buttons shown this way, for the log.
+    pub fn buttons(&self, light: Light) -> Vec<&'static str> {
+        self.buttons_with(light).map(PadButton::name).collect()
+    }
+
+    fn buttons_with(&self, light: Light) -> impl Iterator<Item = PadButton> {
+        self.pad
+            .iter()
+            .flat_map(|(pad, presses)| pad.labels.into_iter().zip(presses.lights()))
+            .filter_map(move |(label, shown)| (shown == light).then_some(label))
+    }
+
     fn pad_state(&self) -> Option<GamepadState> {
-        let (pad, presses) = self.pad.as_ref()?;
-        let pressed = pad
-            .labels
-            .into_iter()
-            .zip(presses.lights())
-            .filter_map(|(label, light)| (light == Light::Pressed).then_some(label));
+        self.pad.as_ref()?;
+        let pressed = self.buttons_with(Light::Pressed);
         Some(action_rpg_state(self.stick.output(), pressed))
     }
 }

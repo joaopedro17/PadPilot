@@ -398,3 +398,35 @@ fn a_finger_that_lifts_as_the_tap_lands_is_not_part_of_it() {
     game.at(310, &[(2, 60.0, 30.0), (3, 80.0, 30.0)]);
     assert!(game.right_click_leaves(360));
 }
+
+#[test]
+fn a_resting_finger_changes_nothing_to_draw() {
+    let mut game = Game::new(|_| {});
+    let mut changes = |ms, contacts: &[(u32, f32, f32)]| {
+        game.at(ms, contacts);
+        game.fingers.changed()
+    };
+    assert!(!changes(0, &[]));
+    assert!(changes(10, &[(1, 60.0, 30.0)]));
+    assert!(!changes(20, &[(1, 60.0, 30.0)]));
+    assert!(changes(30, &[(1, 60.0, 30.1)]));
+    // Another finger lands, then rests while the first one moves.
+    assert!(changes(40, &[(1, 60.0, 30.1), (2, 5.0, 25.0)]));
+    assert!(changes(50, &[(1, 61.0, 30.1), (2, 5.0, 25.0)]));
+    assert!(!changes(60, &[(1, 61.0, 30.1), (2, 5.0, 25.0)]));
+    assert!(changes(70, &[(2, 5.0, 25.0)]));
+    assert!(!changes(80, &[(2, 5.0, 25.0)]));
+    assert!(changes(90, &[]));
+    assert!(!changes(100, &[]));
+}
+
+#[test]
+fn the_log_names_the_buttons() {
+    let mut game = Game::new(|pad| pad.press = Press::DoubleTap);
+    game.at(0, &[(1, 5.0, 25.0)]);
+    assert_eq!(game.overlay.buttons(Light::Aimed), ["a"]);
+    game.at(80, &[]);
+    game.at(200, &[(1, 5.0, 25.0), (2, 5.0, 5.0)]);
+    assert_eq!(game.overlay.buttons(Light::Pressed), ["a"]);
+    assert_eq!(game.overlay.buttons(Light::Aimed), ["rb"]);
+}
