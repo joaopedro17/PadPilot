@@ -184,7 +184,7 @@ impl Preview {
                 }
             });
         }
-        ui.label(RichText::new("Life is left on the D-pad. Changes apply right away.").weak());
+        ui.label(RichText::new("Changes apply right away.").weak());
     }
 
     /// Shows the window without its title bar.
@@ -248,7 +248,7 @@ fn title(action: PadButton) -> &'static str {
         PadButton::Rb => "RB",
         PadButton::Lt => "LT",
         PadButton::Rt => "RT",
-        PadButton::Life => "Life",
+        PadButton::DpadLeft => "D-pad left",
         PadButton::DpadRight => "D-pad right",
         PadButton::DpadUp => "D-pad up",
         PadButton::DpadDown => "D-pad down",

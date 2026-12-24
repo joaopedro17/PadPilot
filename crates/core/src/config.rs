@@ -37,8 +37,8 @@ side = \"left\"
 # How many buttons, from 3 to 6, and how wide their line is, from 10 to 30.
 buttons = 6
 line_width_mm = 16
-# Makes the attack button, \"a\", larger than the others.
-bigger_attack = false
+# Makes the button \"a\" larger than the others.
+bigger_a = false
 # How a button is pressed: \"tap\", \"double_tap\" or \"slide_and_lift\".
 press = \"tap\"
 # When the running finger lifts: \"return_to_center\" stops the character,
@@ -51,9 +51,9 @@ dead_zone = 0.05
 # counts, so a short slide is enough to run at full speed.
 acceleration = 0
 # What each button does, from the top or from the left: \"a\", \"b\", \"x\", \"y\",
-# \"lb\", \"rb\", \"lt\", \"rt\", \"life\" (left on the D-pad), \"dpad_right\",
+# \"lb\", \"rb\", \"lt\", \"rt\", \"dpad_left\", \"dpad_right\",
 # \"dpad_up\" or \"dpad_down\". Fewer buttons use the ones in the middle.
-actions = [\"rb\", \"x\", \"a\", \"b\", \"life\", \"y\"]
+actions = [\"rb\", \"x\", \"a\", \"b\", \"dpad_left\", \"y\"]
 
 [stick]
 # Sensitivity: how far your finger moves on the touchpad, in millimetres,
@@ -177,7 +177,7 @@ impl Config {
         section["side"] = value(pad.side.name());
         section["buttons"] = value(pad.buttons as i64);
         section["line_width_mm"] = value(rounded(pad.line_width_mm, 1));
-        section["bigger_attack"] = value(pad.bigger_attack);
+        section["bigger_a"] = value(pad.bigger_a);
         section["press"] = value(pad.press.name());
         section["lift_behavior"] = value(lift_name(pad.stick.lift_behavior()));
         section["full_travel_mm"] = value(rounded(pad.stick.full_travel(), 1));
@@ -277,7 +277,8 @@ struct ActionRpgSection {
     side: Side,
     buttons: usize,
     line_width_mm: f32,
-    bigger_attack: bool,
+    #[serde(alias = "bigger_attack")]
+    bigger_a: bool,
     press: Press,
     lift_behavior: Lift,
     full_travel_mm: f32,
@@ -319,7 +320,7 @@ impl Default for ActionRpgSection {
             side: defaults.side,
             buttons: defaults.buttons,
             line_width_mm: defaults.line_width_mm,
-            bigger_attack: defaults.bigger_attack,
+            bigger_a: defaults.bigger_a,
             press: defaults.press,
             lift_behavior: Lift::ReturnToCenter,
             full_travel_mm: DEFAULT_FULL_TRAVEL,
@@ -355,7 +356,7 @@ impl ActionRpgSection {
             side: self.side,
             buttons: self.buttons,
             line_width_mm: self.line_width_mm,
-            bigger_attack: self.bigger_attack,
+            bigger_a: self.bigger_a,
             press: self.press,
             stick: StickSettings::new(
                 self.lift_behavior.into(),

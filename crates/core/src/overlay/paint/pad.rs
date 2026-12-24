@@ -386,13 +386,6 @@ const LETTER_Y: &[Line] = &[
     ((4.0, -6.0), (0.0, 0.2)),
     ((0.0, 0.2), (0.0, 6.0)),
 ];
-/// The lip and the neck of the flask.
-const FLASK: &[Line] = &[
-    ((-2.8, -6.6), (2.8, -6.6)),
-    ((-1.7, -6.6), (-1.7, -2.2)),
-    ((1.7, -6.6), (1.7, -2.2)),
-];
-
 fn lines(lines: &[Line], at: (f32, f32)) -> f32 {
     lines
         .iter()
@@ -415,13 +408,6 @@ fn label_distance(label: PadButton, (x, y): (f32, f32)) -> f32 {
         PadButton::DpadUp => lines(ARROW_UP, (x, y)),
         PadButton::DpadDown => lines(ARROW_UP, (x, -y)),
         PadButton::DpadRight => lines(ARROW_UP, (y, -x)),
-        PadButton::Life => {
-            let from_bulb = length(x, y - 2.0) - 4.8;
-            // Half full.
-            let liquid = (from_bulb + 1.8).max(2.0 - y);
-            (from_bulb.abs() - 0.8)
-                .min(liquid)
-                .min(lines(FLASK, (x, y)))
-        }
+        PadButton::DpadLeft => lines(ARROW_UP, (y, x)),
     }
 }

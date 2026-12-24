@@ -95,9 +95,9 @@ pub fn layout(ui: &mut egui::Ui, config: &mut Config, preview: &mut Preview) {
 
     heading(ui, "Button size");
     ui.horizontal(|ui| {
-        for (bigger, text) in [(false, "All the same"), (true, "Bigger attack (A)")] {
-            let picture = with(&|pad| pad.bigger_attack = bigger);
-            pictures::choice(ui, 2, &mut pad.bigger_attack, bigger, text, &picture);
+        for (bigger, text) in [(false, "All the same"), (true, "Bigger A")] {
+            let picture = with(&|pad| pad.bigger_a = bigger);
+            pictures::choice(ui, 2, &mut pad.bigger_a, bigger, text, &picture);
         }
     });
 

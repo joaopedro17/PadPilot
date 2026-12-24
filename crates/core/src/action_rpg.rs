@@ -81,7 +81,7 @@ pub struct PadSettings {
     pub buttons: usize,
     /// Within [`LINE_WIDTH_MM`].
     pub line_width_mm: f32,
-    pub bigger_attack: bool,
+    pub bigger_a: bool,
     pub press: Press,
     /// How the finger runs the character, apart from the racing stick.
     pub stick: StickSettings,
@@ -98,7 +98,7 @@ impl Default for PadSettings {
             side: Side::Left,
             buttons: MAX_BUTTONS,
             line_width_mm: 16.0,
-            bigger_attack: false,
+            bigger_a: false,
             press: Press::Tap,
             stick: StickSettings::default(),
             actions: PadButton::DEFAULT_LINE,
@@ -133,7 +133,7 @@ impl PadSettings {
     fn line(&self, size: PadSize) -> Pad {
         let mut labels = self.actions;
         labels.rotate_left(self.first_shown());
-        let attack = labels[..self.shown()]
+        let a = labels[..self.shown()]
             .iter()
             .position(|&label| label == PadButton::A);
         Pad {
@@ -142,7 +142,7 @@ impl PadSettings {
                 side: self.side,
                 buttons: self.shown(),
                 width_mm: self.line_width_mm,
-                bigger: attack.filter(|_| self.bigger_attack),
+                bigger: a.filter(|_| self.bigger_a),
             }
             .places(size),
             labels,

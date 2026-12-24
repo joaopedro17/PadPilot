@@ -27,8 +27,9 @@ pub enum PadButton {
     Rb,
     Lt,
     Rt,
-    /// The life flask: left on the D-pad.
-    Life,
+    /// "life" is its name in settings files from before 1.0.0 was released.
+    #[serde(alias = "life")]
+    DpadLeft,
     DpadRight,
     DpadUp,
     DpadDown,
@@ -44,7 +45,7 @@ impl PadButton {
         Self::Rb,
         Self::Lt,
         Self::Rt,
-        Self::Life,
+        Self::DpadLeft,
         Self::DpadRight,
         Self::DpadUp,
         Self::DpadDown,
@@ -61,7 +62,7 @@ impl PadButton {
             Self::Rb => "rb",
             Self::Lt => "lt",
             Self::Rt => "rt",
-            Self::Life => "life",
+            Self::DpadLeft => "dpad_left",
             Self::DpadRight => "dpad_right",
             Self::DpadUp => "dpad_up",
             Self::DpadDown => "dpad_down",
@@ -69,7 +70,8 @@ impl PadButton {
     }
 
     /// From the top, or from the left. The most used ones are in the middle.
-    pub const DEFAULT_LINE: [Self; 6] = [Self::Rb, Self::X, Self::A, Self::B, Self::Life, Self::Y];
+    pub const DEFAULT_LINE: [Self; 6] =
+        [Self::Rb, Self::X, Self::A, Self::B, Self::DpadLeft, Self::Y];
 }
 
 /// Left/right steers, up is throttle, down is brake.
@@ -103,7 +105,7 @@ pub fn action_rpg_state(
         state.buttons |= match button {
             PadButton::DpadUp => 0x0001,
             PadButton::DpadDown => 0x0002,
-            PadButton::Life => 0x0004,
+            PadButton::DpadLeft => 0x0004,
             PadButton::DpadRight => 0x0008,
             PadButton::Lb => 0x0100,
             PadButton::Rb => 0x0200,

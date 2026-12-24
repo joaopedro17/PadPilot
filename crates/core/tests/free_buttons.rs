@@ -275,7 +275,7 @@ fn every_change_can_be_saved_as_it_is() {
     };
     let mut config = Config::default();
     config.action_rpg.placement = Placement::Free;
-    config.action_rpg.bigger_attack = true;
+    config.action_rpg.bigger_a = true;
     let mut free = config.action_rpg.free_buttons(size);
     for step in 0..60 {
         let step = step as f32;

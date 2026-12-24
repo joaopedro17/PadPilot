@@ -37,7 +37,7 @@ fn button(action: PadButton, left: f32, top: f32, width: f32, height: f32) -> Fr
 fn free() -> FreeButtons {
     FreeButtons::new(&[
         button(PadButton::A, 0.0, 0.0, 20.3, 10.0),
-        button(PadButton::Life, 100.1, 45.7, 14.0, 14.0),
+        button(PadButton::DpadLeft, 100.1, 45.7, 14.0, 14.0),
         button(PadButton::Rt, 20.3, 0.0, 8.0, 30.0),
     ])
     .unwrap()
@@ -52,7 +52,7 @@ fn changed() -> Config {
             side: Side::Bottom,
             buttons: 4,
             line_width_mm: 22.5,
-            bigger_attack: true,
+            bigger_a: true,
             press: Press::SlideAndLift,
             stick: StickSettings::new(LiftBehavior::HoldPosition, 4.5, 0.12)
                 .unwrap()
@@ -84,7 +84,7 @@ fn the_defaults_are_six_equal_buttons_on_the_left() {
     let settings = PadSettings::default();
     assert_eq!((settings.side, settings.buttons), (Side::Left, 6));
     assert_eq!(settings.line_width_mm, 16.0);
-    assert!(!settings.bigger_attack);
+    assert!(!settings.bigger_a);
     assert_eq!(settings.press, Press::Tap);
     assert_eq!(settings.stick, StickSettings::default());
 }
@@ -144,10 +144,10 @@ fn impossible_values_are_rejected_by_name() {
 #[test]
 fn fewer_buttons_keep_the_ones_in_the_middle() {
     use PadButton::*;
-    assert_eq!(labels(6), [Rb, X, A, B, Life, Y]);
-    assert_eq!(labels(5), [X, A, B, Life, Y]);
-    assert_eq!(labels(4), [X, A, B, Life]);
-    assert_eq!(labels(3), [A, B, Life]);
+    assert_eq!(labels(6), [Rb, X, A, B, DpadLeft, Y]);
+    assert_eq!(labels(5), [X, A, B, DpadLeft, Y]);
+    assert_eq!(labels(4), [X, A, B, DpadLeft]);
+    assert_eq!(labels(3), [A, B, DpadLeft]);
 }
 
 #[test]
@@ -170,15 +170,15 @@ fn assigning_an_action_already_on_the_line_swaps_the_two() {
     let mut settings = PadSettings::default();
     settings.assign(0, PadButton::A, SIZE);
     use PadButton::*;
-    assert_eq!(settings.actions, [A, X, Rb, B, Life, Y]);
+    assert_eq!(settings.actions, [A, X, Rb, B, DpadLeft, Y]);
     settings.assign(0, PadButton::A, SIZE);
-    assert_eq!(settings.actions, [A, X, Rb, B, Life, Y]);
+    assert_eq!(settings.actions, [A, X, Rb, B, DpadLeft, Y]);
 }
 
 #[test]
-fn the_bigger_attack_button_takes_more_of_the_line() {
+fn a_bigger_a_takes_more_of_the_line() {
     let mut settings = PadSettings {
-        bigger_attack: true,
+        bigger_a: true,
         ..PadSettings::default()
     };
     let length = |settings: &PadSettings, button| {
@@ -203,9 +203,21 @@ fn the_bigger_attack_button_takes_more_of_the_line() {
         }
     }
 
-    // It follows the attack, and does nothing when no button attacks.
+    // It follows A, and does nothing when no button is A.
     settings.assign(0, PadButton::A, SIZE);
     assert!(length(&settings, 0) > 14.0);
     settings.assign(0, PadButton::Lt, SIZE);
     assert!((length(&settings, 0) - 10.0).abs() < 1e-3);
+}
+
+#[test]
+fn settings_from_before_the_plain_names_still_work() {
+    let old = "[action_rpg]\nbigger_attack = true\n\
+               actions = [\"life\", \"x\", \"a\", \"b\", \"rb\", \"y\"]\n";
+    let config = Config::parse(old).unwrap();
+    assert!(config.action_rpg.bigger_a);
+    assert_eq!(config.action_rpg.actions[0], PadButton::DpadLeft);
+    let text = config.write_into(old);
+    assert_eq!(Config::parse(&text).unwrap(), config);
+    assert!(!text.contains("life") && !text.contains("attack"), "{text}");
 }

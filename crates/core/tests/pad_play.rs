@@ -19,7 +19,7 @@ const A: u16 = 0x1000;
 const X: u16 = 0x4000;
 const RB: u16 = 0x0200;
 
-/// Six buttons of 10 mm on the left: RB, X, A, B, Life, Y.
+/// Six buttons of 10 mm on the left: RB, X, A, B, DpadLeft, Y.
 struct Game {
     overlay: Overlay,
     fingers: Fingers,
@@ -88,7 +88,7 @@ fn every_action_reaches_its_own_controller_input() {
         (PadButton::Rb, 0x0200),
         (PadButton::DpadUp, 0x0001),
         (PadButton::DpadDown, 0x0002),
-        (PadButton::Life, 0x0004),
+        (PadButton::DpadLeft, 0x0004),
         (PadButton::DpadRight, 0x0008),
     ];
     for (button, bit) in bits {
