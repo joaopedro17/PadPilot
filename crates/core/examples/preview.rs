@@ -1,13 +1,18 @@
 //! Renders the overlay to a PPM image, to judge the drawing without Windows:
-//! `cargo run -p padpilot-core --example preview -- out.ppm [scale]`
-//! Normal mode on the left, joystick mode (stick pushed up-right) on the right.
+//! `cargo run -p padpilot-core --example preview -- out.ppm [scale] [pad]`
+//! Normal mode on the left, joystick mode on the right. With `pad`, the
+//! touchpad shape, one row for each side.
 
 use std::io::Write;
 
-use padpilot_core::overlay::layout::{DEFAULT_JOYSTICK_SIDE, Layout};
+use padpilot_core::fingers::{Finger, Job, Phase, Side};
+use padpilot_core::overlay::layout::{
+    DEFAULT_JOYSTICK_SIDE, DEFAULT_PAD_WIDTH, Layout, Pad, Shape,
+};
 use padpilot_core::overlay::model::Mode;
 use padpilot_core::overlay::paint::{Canvas, paint};
-use padpilot_core::stick::Deflection;
+use padpilot_core::stick::{Deflection, Point};
+use padpilot_core::touchpad::PadSize;
 
 fn main() -> std::io::Result<()> {
     let mut args = std::env::args().skip(1);
@@ -17,29 +22,62 @@ fn main() -> std::io::Result<()> {
         .and_then(|scale| scale.parse().ok())
         .unwrap_or(1.0);
 
-    let layout = Layout::new(DEFAULT_JOYSTICK_SIDE, scale);
-    let (width, height) = (layout.width() as usize, layout.height() as usize);
-    let views = [
-        (Mode::Normal, Deflection::NEUTRAL),
-        (Mode::Joystick, Deflection::new(0.6, 0.7)),
-    ];
-    let images = views.map(|(mode, knob)| {
-        let mut pixels = vec![0; width * height];
-        paint(
-            &mut Canvas {
-                width,
-                height,
-                pixels: &mut pixels,
-            },
-            &layout,
-            mode,
-            knob,
-        );
-        pixels
-    });
+    let layouts = if args.next().as_deref() == Some("pad") {
+        [Side::Left, Side::Right, Side::Top, Side::Bottom]
+            .map(|side| {
+                let mut pad = Pad::new(PadSize::TYPICAL);
+                pad.line.side = side;
+                Layout::pad(pad, DEFAULT_PAD_WIDTH, scale)
+            })
+            .to_vec()
+    } else {
+        vec![Layout::new(DEFAULT_JOYSTICK_SIDE, scale)]
+    };
+    let (width, height) = (layouts[0].width() as usize, layouts[0].height() as usize);
 
     let mut out = std::io::BufWriter::new(std::fs::File::create(path)?);
-    write!(out, "P6 {} {} 255 ", width * 2, height)?;
+    write!(out, "P6 {} {} 255 ", width * 2, height * layouts.len())?;
+    for layout in &layouts {
+        write_row(&mut out, layout)?;
+    }
+    Ok(())
+}
+
+fn write_row(out: &mut impl Write, layout: &Layout) -> std::io::Result<()> {
+    let finger = |id, job, x, y| Finger {
+        id,
+        job,
+        phase: Phase::Down,
+        at: Point { x, y },
+    };
+    // The third button is pressed, whatever the side.
+    let button = match layout.shape() {
+        Shape::Pad(pad) => {
+            let rect = pad.line.button_rect(2, pad.size);
+            ((rect.left + rect.right) / 2.0, rect.bottom - 3.0)
+        }
+        Shape::Joystick => (0.0, 0.0),
+    };
+    let fingers = [
+        finger(0, Job::Character, 70.0, 32.0),
+        finger(1, Job::Button(2), button.0, button.1),
+        finger(2, Job::Ignored, 95.0, 50.0),
+    ];
+    let (width, height) = (layout.width() as usize, layout.height() as usize);
+    let views = [
+        (Mode::Normal, Deflection::NEUTRAL, &[][..]),
+        (Mode::Joystick, Deflection::new(0.6, 0.7), &fingers[..]),
+    ];
+    let images = views.map(|(mode, knob, fingers)| {
+        let mut pixels = vec![0; width * height];
+        let mut canvas = Canvas {
+            width,
+            height,
+            pixels: &mut pixels,
+        };
+        paint(&mut canvas, layout, mode, knob, fingers);
+        pixels
+    });
     for y in 0..height {
         for image in &images {
             for x in 0..width {

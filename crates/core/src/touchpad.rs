@@ -88,6 +88,14 @@ pub struct PadSize {
     pub height_mm: f32,
 }
 
+impl PadSize {
+    /// For drawing a touchpad before one is known.
+    pub const TYPICAL: Self = Self {
+        width_mm: 120.0,
+        height_mm: 75.0,
+    };
+}
+
 /// Converts device counts to millimeters, so the stick feels the same on
 /// every touchpad.
 #[derive(Debug, Clone, Copy, PartialEq)]

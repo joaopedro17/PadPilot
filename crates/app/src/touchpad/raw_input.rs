@@ -124,13 +124,15 @@ pub struct Reader {
     /// Reused for every event, so the input path does not allocate.
     event: Vec<u64>,
     slots: Vec<RawContact>,
+    pad_size: Option<PadSize>,
 }
 
 impl Reader {
     /// Has `window` receive touchpad reports, also while another window has
     /// focus. The window must then pass every `WM_INPUT` to [`Self::input`].
     pub fn attach(window: HWND) -> Result<Self, Error> {
-        if log_touchpads() == 0 {
+        let touchpads = log_touchpads();
+        if touchpads.is_empty() {
             warn!(target: "reader", "no Precision Touchpad found");
             println!("No Precision Touchpad found.");
         }
@@ -145,7 +147,15 @@ impl Reader {
         unsafe { RegisterRawInputDevices(&[registration], size_of::<RAWINPUTDEVICE>() as u32) }
             .map_err(|err| Error::caused("cannot register for touchpad input", err))?;
         info!(target: "reader", "listening for touchpad input");
-        Ok(Self::default())
+        Ok(Self {
+            pad_size: touchpads.into_iter().flatten().next(),
+            ..Self::default()
+        })
+    }
+
+    /// The first usable touchpad's size; `None` when there was none.
+    pub fn pad_size(&self) -> Option<PadSize> {
+        self.pad_size
     }
 
     /// Handles one `WM_INPUT`, calling `on_frame` for each complete frame.
@@ -237,8 +247,9 @@ fn read_event(input: HRAWINPUT, buffer: &mut Vec<u64>) -> Option<(HANDLE, &mut [
     }
 }
 
-/// Logs every Precision Touchpad connected right now. Returns how many.
-fn log_touchpads() -> usize {
+/// Logs every Precision Touchpad connected right now. Returns their sizes,
+/// `None` for an unusable one.
+fn log_touchpads() -> Vec<Option<PadSize>> {
     let entry_size = size_of::<RAWINPUTDEVICELIST>() as u32;
     let mut count = 0u32;
     // SAFETY: with no buffer the call only writes the number of devices.
@@ -249,13 +260,13 @@ fn log_touchpads() -> usize {
         unsafe { GetRawInputDeviceList(Some(devices.as_mut_ptr()), &mut count, entry_size) };
     if listed == u32::MAX {
         warn!(target: "reader", "cannot list input devices");
-        return 0;
+        return Vec::new();
     }
     devices.truncate(listed as usize);
 
     let touchpads = devices.iter().filter(|device| is_touchpad(device));
     touchpads
-        .inspect(|device| match Layout::read(device.hDevice) {
+        .map(|device| match Layout::read(device.hDevice) {
             Ok(layout) => {
                 let scale = layout.scale();
                 info!(
@@ -269,12 +280,14 @@ fn log_touchpads() -> usize {
                     size_measured = scale.measured,
                     "Precision Touchpad detected"
                 );
+                Some(scale.size)
             }
             Err(err) => {
                 warn!(target: "reader", name = device_name(device.hDevice), "unusable touchpad: {err}");
+                None
             }
         })
-        .count()
+        .collect()
 }
 
 fn is_touchpad(device: &RAWINPUTDEVICELIST) -> bool {

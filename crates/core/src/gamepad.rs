@@ -10,6 +10,23 @@ pub struct GamepadState {
     pub left_trigger: u8,
 }
 
+/// What a button on the touchpad presses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PadButton {
+    A,
+    B,
+    X,
+    Y,
+    Rb,
+    /// The life flask: left on the D-pad.
+    Life,
+}
+
+impl PadButton {
+    /// From the top, or from the left. The most used ones are in the middle.
+    pub const DEFAULT_LINE: [Self; 6] = [Self::Rb, Self::X, Self::A, Self::B, Self::Life, Self::Y];
+}
+
 /// Left/right steers, up is throttle, down is brake.
 ///
 /// The round stick is stretched onto a square, so the ring's edge is full

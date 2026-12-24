@@ -128,6 +128,7 @@ fn a_finger_reports_where_it_is_now() {
     frame(&mut fingers, &[down(1, 80.0, 30.0)]);
     let moved = fingers.frame(&[down(1, 82.0, 31.0)], |_| Area::Character);
     assert_eq!(moved[0].at, Point { x: 82.0, y: 31.0 });
+    assert_eq!(fingers.all()[0].at, Point { x: 82.0, y: 31.0 });
 }
 
 #[test]

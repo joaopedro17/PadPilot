@@ -1,8 +1,11 @@
 //! Draws the window into a pixel buffer: every pixel works out how far it is
 //! from each shape, which gives smooth edges without a graphics library.
 
-use super::layout::{Button, Layout};
+mod pad;
+
+use super::layout::{Button, Layout, Shape, length, rounded_box};
 use super::model::Mode;
+use crate::fingers::Finger;
 use crate::stick::Deflection;
 
 /// Pixels as `0xAARRGGBB`, color already multiplied by alpha, top row first.
@@ -58,13 +61,24 @@ fn fill(canvas: &mut Canvas<'_>, color: impl Fn(usize, (f32, f32)) -> Pixel) {
     }
 }
 
-/// Draws every pixel from scratch. The reference for [`Painter`].
-pub fn paint(canvas: &mut Canvas<'_>, layout: &Layout, mode: Mode, knob: Deflection) {
+/// Draws every pixel from scratch. The reference for [`Painter`]. The
+/// joystick shows the knob, and the pad shows the fingers.
+pub fn paint(
+    canvas: &mut Canvas<'_>,
+    layout: &Layout,
+    mode: Mode,
+    knob: Deflection,
+    fingers: &[Finger],
+) {
+    if let Shape::Pad(shape) = layout.shape() {
+        return pad::paint(canvas, layout, shape, mode, fingers);
+    }
+    let bar = TitleBar::new(layout, mode);
     let scene = Scene::new(layout, mode, knob);
     let bar_height = layout.title_bar_height() as usize;
     fill(canvas, |y, at| {
         if y < bar_height {
-            scene.title_bar(at)
+            bar.pixel(at)
         } else {
             scene.joystick(at)
         }
@@ -77,6 +91,7 @@ pub fn paint(canvas: &mut Canvas<'_>, layout: &Layout, mode: Mode, knob: Deflect
 pub struct Painter {
     layout: Layout,
     background: Option<Background>,
+    pad: pad::Painter,
 }
 
 impl Painter {
@@ -84,15 +99,31 @@ impl Painter {
         Self {
             layout,
             background: None,
+            pad: pad::Painter::new(),
         }
     }
 
-    pub fn paint(&mut self, canvas: &mut Canvas<'_>, mode: Mode, knob: Deflection) {
+    pub fn paint(
+        &mut self,
+        canvas: &mut Canvas<'_>,
+        mode: Mode,
+        knob: Deflection,
+        fingers: &[Finger],
+    ) {
+        if let Shape::Pad(shape) = self.layout.shape() {
+            return self.pad.paint(canvas, &self.layout, shape, mode, fingers);
+        }
         let scene = Scene::new(&self.layout, mode, knob);
         let (width, height) = (canvas.width, canvas.height);
         let background = match self.background.take() {
             Some(kept) if kept.fits(mode, width, height) => kept,
-            _ => Background::new(&scene, mode, width, height),
+            _ => Background::new(
+                &scene,
+                &TitleBar::new(&self.layout, mode),
+                mode,
+                width,
+                height,
+            ),
         };
         let shared = canvas.pixels.len().min(background.packed.len());
         canvas.pixels[..shared].copy_from_slice(&background.packed[..shared]);
@@ -125,7 +156,7 @@ struct Background {
 }
 
 impl Background {
-    fn new(scene: &Scene, mode: Mode, width: usize, height: usize) -> Self {
+    fn new(scene: &Scene, bar: &TitleBar, mode: Mode, width: usize, height: usize) -> Self {
         let bar_height = scene.bar_height as usize;
         let mut pixels = Vec::with_capacity(width * height);
         let mut under = Vec::with_capacity(width * height);
@@ -133,7 +164,7 @@ impl Background {
             for x in 0..width {
                 let at = (x as f32 + 0.5, y as f32 + 0.5);
                 let (pixel, below) = if y < bar_height {
-                    (scene.title_bar(at), Under::default())
+                    (bar.pixel(at), Under::default())
                 } else {
                     scene.base(at)
                 };
@@ -202,29 +233,17 @@ fn shade(color: Rgb, factor: f32) -> Rgb {
     color.map(|channel| channel * factor)
 }
 
-struct Scene {
+struct TitleBar {
     scale: f32,
     width: f32,
-    bar_height: f32,
-    bar_fade: f32,
+    height: f32,
+    fade: f32,
     buttons: [(Button, f32, f32); 4],
     button_size: f32,
-    center: (f32, f32),
-    radius: f32,
-    ring: Rgb,
-    /// Where the ring and the well begin, as fractions of `radius`.
-    ring_inner: f32,
-    well: f32,
-    knob: (f32, f32),
-    /// Top-left of the resize handle, when it is shown.
-    grip: Option<(f32, f32)>,
 }
 
-impl Scene {
-    fn new(layout: &Layout, mode: Mode, knob: Deflection) -> Self {
-        let center = layout.joystick_center();
-        let radius = layout.base_radius();
-        let travel = (WELL_RADIUS - KNOB_RADIUS) * radius;
+impl TitleBar {
+    fn new(layout: &Layout, mode: Mode) -> Self {
         let buttons = Button::ALL.map(|button| {
             let rect = layout.button_rect(button);
             (
@@ -237,14 +256,93 @@ impl Scene {
         Self {
             scale: layout.scale(),
             width: layout.width() as f32,
-            bar_height: layout.title_bar_height() as f32,
-            bar_fade: if mode == Mode::Joystick {
+            height: layout.title_bar_height() as f32,
+            fade: if mode == Mode::Joystick {
                 BAR_FADE
             } else {
                 1.0
             },
             buttons,
             button_size: (close.right - close.left) as f32,
+        }
+    }
+
+    fn pixel(&self, (x, y): (f32, f32)) -> Pixel {
+        let mut pixel = Pixel::default();
+        let corner = 8.0 * self.scale;
+        let half = (self.width / 2.0, self.height / 2.0);
+        let bar = coverage(rounded_box(x - half.0, y - half.1, half.0, half.1, corner));
+        pixel.cover(BAR, BAR_ALPHA * bar * self.fade);
+
+        let unit = self.button_size / 32.0;
+        for &(button, center_x, center_y) in &self.buttons {
+            if (x - center_x).abs() > self.button_size / 2.0 {
+                continue;
+            }
+            let icon = icon_distance(button, (x - center_x) / unit, (y - center_y) / unit);
+            pixel.cover(ICON, ICON_ALPHA * coverage(icon * unit) * bar * self.fade);
+        }
+        pixel
+    }
+}
+
+/// The resize handle: three short diagonal lines in the corner.
+struct Grip {
+    left: f32,
+    top: f32,
+    size: f32,
+    scale: f32,
+}
+
+impl Grip {
+    /// Shown in normal mode only.
+    fn new(layout: &Layout, mode: Mode) -> Option<Self> {
+        let rect = layout.grip_rect();
+        (mode == Mode::Normal).then(|| Self {
+            left: rect.left as f32,
+            top: rect.top as f32,
+            size: (rect.right - rect.left) as f32,
+            scale: layout.scale(),
+        })
+    }
+
+    fn cover(&self, pixel: &mut Pixel, (x, y): (f32, f32), alpha: f32) {
+        if x < self.left || y < self.top {
+            return;
+        }
+        // Lines across the corner, where x + y is constant.
+        let along = (x - self.left) + (y - self.top);
+        let line = [1.0, 1.35, 1.7]
+            .map(|at| {
+                ((along - at * self.size).abs() / std::f32::consts::SQRT_2) - 0.7 * self.scale
+            })
+            .into_iter()
+            .fold(f32::INFINITY, f32::min);
+        pixel.cover(ICON, 0.6 * coverage(line) * alpha);
+    }
+}
+
+struct Scene {
+    scale: f32,
+    bar_height: f32,
+    center: (f32, f32),
+    radius: f32,
+    ring: Rgb,
+    /// Where the ring and the well begin, as fractions of `radius`.
+    ring_inner: f32,
+    well: f32,
+    knob: (f32, f32),
+    grip: Option<Grip>,
+}
+
+impl Scene {
+    fn new(layout: &Layout, mode: Mode, knob: Deflection) -> Self {
+        let center = layout.joystick_center();
+        let radius = layout.base_radius();
+        let travel = (WELL_RADIUS - KNOB_RADIUS) * radius;
+        Self {
+            scale: layout.scale(),
+            bar_height: layout.title_bar_height() as f32,
             center,
             radius,
             ring: if mode == Mode::Joystick {
@@ -256,10 +354,7 @@ impl Scene {
             well: WELL_RADIUS,
             // Up on the stick is up on the screen, where y gets smaller.
             knob: (center.0 + knob.x() * travel, center.1 - knob.y() * travel),
-            grip: (mode == Mode::Normal).then(|| {
-                let grip = layout.grip_rect();
-                (grip.left as f32, grip.top as f32)
-            }),
+            grip: Grip::new(layout, mode),
         }
     }
 
@@ -269,11 +364,7 @@ impl Scene {
         let travel = (ICON_WELL_RADIUS - KNOB_RADIUS) * radius;
         Self {
             scale: size / 240.0,
-            width: size,
             bar_height: 0.0,
-            bar_fade: 0.0,
-            buttons: Button::ALL.map(|button| (button, 0.0, 0.0)),
-            button_size: 0.0,
             center,
             radius,
             ring: RING_ACTIVE,
@@ -285,48 +376,6 @@ impl Scene {
             ),
             grip: None,
         }
-    }
-
-    fn title_bar(&self, (x, y): (f32, f32)) -> Pixel {
-        let mut pixel = Pixel::default();
-        let corner = 8.0 * self.scale;
-        let half = (self.width / 2.0, self.bar_height / 2.0);
-        let bar = coverage(rounded_box(x - half.0, y - half.1, half.0, half.1, corner));
-        pixel.cover(BAR, BAR_ALPHA * bar * self.bar_fade);
-
-        let unit = self.button_size / 32.0;
-        for &(button, center_x, center_y) in &self.buttons {
-            if (x - center_x).abs() > self.button_size / 2.0 {
-                continue;
-            }
-            let icon = icon_distance(button, (x - center_x) / unit, (y - center_y) / unit);
-            pixel.cover(
-                ICON,
-                ICON_ALPHA * coverage(icon * unit) * bar * self.bar_fade,
-            );
-        }
-        pixel
-    }
-
-    /// The resize handle: three short diagonal lines in the corner, shown
-    /// in normal mode only.
-    fn grip(&self, (x, y): (f32, f32)) -> Pixel {
-        let mut pixel = Pixel::default();
-        let Some(grip) = self.grip else {
-            return pixel;
-        };
-        if x < grip.0 || y < grip.1 {
-            return pixel;
-        }
-        let size = self.width - grip.0;
-        // Lines across the corner, where x + y is constant.
-        let along = (x - grip.0) + (y - grip.1);
-        let line = [1.0, 1.35, 1.7]
-            .map(|at| ((along - at * size).abs() / std::f32::consts::SQRT_2) - 0.7 * self.scale)
-            .into_iter()
-            .fold(f32::INFINITY, f32::min);
-        pixel.cover(ICON, 0.6 * coverage(line));
-        pixel
     }
 
     fn joystick(&self, at: (f32, f32)) -> Pixel {
@@ -362,7 +411,10 @@ impl Scene {
         let distance = length(dx, dy);
         let base = coverage(distance - self.radius);
         if base == 0.0 {
-            return (self.grip((x, y)), Under::default());
+            if let Some(grip) = &self.grip {
+                grip.cover(&mut pixel, (x, y), 1.0);
+            }
+            return (pixel, Under::default());
         }
 
         // Base, from the center outwards: well, groove, ring. Light comes
@@ -406,19 +458,6 @@ impl Scene {
         let on_rim = 1.0 - coverage(from_knob - KNOB_FACE * knob_radius);
         pixel.cover(mix(face, rim, on_rim), knob);
     }
-}
-
-/// `f32::hypot` also guards against huge numbers, which takes much longer and
-/// never happens here.
-fn length(x: f32, y: f32) -> f32 {
-    (x * x + y * y).sqrt()
-}
-
-/// Distance to a box with rounded corners, centered on the origin.
-fn rounded_box(x: f32, y: f32, half_width: f32, half_height: f32, corner: f32) -> f32 {
-    let qx = x.abs() - (half_width - corner);
-    let qy = y.abs() - (half_height - corner);
-    length(qx.max(0.0), qy.max(0.0)) + qx.max(qy).min(0.0) - corner
 }
 
 /// Distance to a line segment with round ends.

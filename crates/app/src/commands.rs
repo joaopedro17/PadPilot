@@ -8,8 +8,9 @@ use std::ops::ControlFlow;
 use std::process::ExitCode;
 use std::time::Duration;
 
-use padpilot_core::fingers::{ButtonLine, Finger, Fingers, Job, Phase, Side};
+use padpilot_core::fingers::{Finger, Fingers, Job, Phase};
 use padpilot_core::gamepad::{GamepadState, racing_state};
+use padpilot_core::overlay::layout::Pad;
 use padpilot_core::stick::{Deflection, Stick, StickSettings};
 use padpilot_core::touchpad::PadSize;
 use tracing::{Level, debug, error, info, trace};
@@ -28,6 +29,8 @@ Usage:
   padpilot freeze [seconds]     the same, but the window freezes after joystick
                                 mode has been on for the seconds (default 10),
                                 to check that the watchdog steps in
+  padpilot pad [seconds]        show the touchpad window for action RPGs and the
+                                fingers on it, sending nothing to the game
   padpilot throttle [seconds]   plug in the virtual controller and hold 50% throttle
   padpilot touchpad [seconds]   log every finger and the area it landed in
   padpilot drive [seconds]      drive the virtual controller from the touchpad
@@ -36,12 +39,6 @@ Seconds default to 30 for the test commands.";
 
 const DEFAULT_SECONDS: u64 = 30;
 const FREEZE_AFTER_SECONDS: u64 = 10;
-/// The button line the touchpad test shows.
-const TEST_LINE: ButtonLine = ButtonLine {
-    side: Side::Left,
-    buttons: 6,
-    width_mm: 16.0,
-};
 
 #[derive(Debug, Clone, Copy)]
 enum Command {
@@ -63,10 +60,15 @@ impl Command {
             "overlay" | "telemetry" => Some(Self::Overlay(overlay::Options {
                 joystick_limit: seconds.map(Duration::from_secs),
                 telemetry: name == "telemetry",
-                freeze_after: None,
+                ..overlay::Options::default()
             })),
             "freeze" => Some(Self::Overlay(overlay::Options {
                 freeze_after: Some(Duration::from_secs(seconds.unwrap_or(FREEZE_AFTER_SECONDS))),
+                ..overlay::Options::default()
+            })),
+            "pad" => Some(Self::Overlay(overlay::Options {
+                joystick_limit: seconds.map(Duration::from_secs),
+                show_pad: true,
                 ..overlay::Options::default()
             })),
             "throttle" => Some(Self::Throttle(duration)),
@@ -155,11 +157,12 @@ fn log_touches(duration: Duration) -> Result<(), Error> {
         "Touch the touchpad. Reading for {} s...",
         duration.as_secs()
     );
+    let line = Pad::new(PadSize::TYPICAL).line;
+    let mut fingers = Fingers::default();
     println!(
         "Buttons are {} equal parts of the {:.0} mm along the left edge, 1 at the top.",
-        TEST_LINE.buttons, TEST_LINE.width_mm
+        line.buttons, line.width_mm
     );
-    let mut fingers = Fingers::default();
     let mut palms = HashSet::new();
     let mut size = None;
     touchpad::listen(Some(duration), |frame| {
@@ -171,7 +174,7 @@ fn log_touches(duration: Duration) -> Result<(), Error> {
             } = frame.size;
             println!("touchpad is {width_mm:.0} x {height_mm:.0} mm");
         }
-        for finger in fingers.frame(frame.contacts, |at| TEST_LINE.area_at(at, frame.size)) {
+        for finger in fingers.frame(frame.contacts, |at| line.area_at(at, frame.size)) {
             log_finger(finger);
             if finger.phase == Phase::Lifted {
                 palms.remove(&finger.id);

@@ -22,13 +22,15 @@ use std::mem::size_of;
 use std::ops::ControlFlow;
 use std::time::{Duration, Instant};
 
+use padpilot_core::fingers::Fingers;
 use padpilot_core::gamepad::GamepadState;
-use padpilot_core::overlay::layout::{Layout, Region};
+use padpilot_core::overlay::layout::{Layout, Pad, Region, Shape};
 use padpilot_core::overlay::model::{Command, HitKind, Mode, Overlay};
 use padpilot_core::overlay::paint::Painter;
 use padpilot_core::stick::{Contact, StickSettings};
+use padpilot_core::touchpad::PadSize;
 use padpilot_core::watchdog::{HEARTBEAT_EVERY, Message};
-use padpilot_core::window_state::{Opacity, WindowState};
+use padpilot_core::window_state::WindowState;
 use tracing::{debug, error, info, trace, warn};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
@@ -87,6 +89,9 @@ pub struct Options {
     /// For testing the watchdog: the window freezes after joystick mode has
     /// been on this long.
     pub freeze_after: Option<Duration>,
+    /// For testing the pad window: it shows the fingers and sends nothing to
+    /// the game.
+    pub show_pad: bool,
 }
 
 /// Windows drops the cursor lock on its own now and then (for example when
@@ -136,7 +141,13 @@ pub fn run(options: Options, settings: StickSettings) -> Result<(), Error> {
     let window = create_window()?;
     // SAFETY: `window` was just created by this thread.
     let scale = unsafe { GetDpiForWindow(window) } as f32 / USER_DEFAULT_SCREEN_DPI as f32;
-    let layout = Layout::new(saved.joystick_side, scale);
+    let reader = touchpad::Reader::attach(window)?;
+    let layout = if options.show_pad {
+        let size = reader.pad_size().unwrap_or(PadSize::TYPICAL);
+        Layout::pad(Pad::new(size), saved.pad_width, scale)
+    } else {
+        Layout::new(saved.joystick_side, scale)
+    };
     let mut state = State {
         window,
         ticked: Instant::now(),
@@ -146,7 +157,8 @@ pub fn run(options: Options, settings: StickSettings) -> Result<(), Error> {
         surface: Surface::new(layout.width(), layout.height())?,
         painter: Painter::new(layout),
         pad: Box::new(pad),
-        reader: touchpad::Reader::attach(window)?,
+        reader,
+        fingers: Fingers::default(),
         failsafe: Failsafe::start(),
         telemetry: None,
         stale_since: None,
@@ -156,8 +168,7 @@ pub fn run(options: Options, settings: StickSettings) -> Result<(), Error> {
         options,
         joystick_since: None,
         game: None,
-        opacity: saved.opacity,
-        position: saved.position,
+        saved,
         resizing: None,
         unsaved_since: None,
         config: config::Watch::new(),
@@ -242,6 +253,8 @@ struct State {
     painter: Painter,
     pad: Box<dyn VirtualController>,
     reader: touchpad::Reader,
+    /// The fingers on the pad window; none while the joystick is shown.
+    fingers: Fingers,
     failsafe: Failsafe,
     telemetry: Option<Telemetry>,
     /// `None` when it could not be started or went away.
@@ -254,9 +267,8 @@ struct State {
     /// When the knob on screen stopped matching the stick; `None`: it matches.
     stale_since: Option<Instant>,
     painted: Instant,
-    opacity: Opacity,
-    /// The last place the window was seen while not minimized.
-    position: Option<(i32, i32)>,
+    /// As last saved, except for the opacity, which is always current.
+    saved: WindowState,
     /// While the resize handle is held: where the window's bottom-right
     /// corner is, relative to the cursor.
     resizing: Option<(i32, i32)>,
@@ -296,8 +308,8 @@ impl State {
             return None;
         }
         if command == Some(Command::Opacity) {
-            self.opacity = self.opacity.next();
-            info!(target: "overlay", opacity = self.opacity.value(), "opacity changed");
+            self.saved.opacity = self.saved.opacity.next();
+            info!(target: "overlay", opacity = self.saved.opacity.value(), "opacity changed");
             self.changed();
             self.repaint();
             return None;
@@ -324,7 +336,7 @@ impl State {
             return;
         }
         let (cursor, origin) = (cursor_position(), window_rect(self.window));
-        let side = self.layout.side_for_corner(
+        let side = self.layout.size_for_corner(
             cursor.x - origin.left + grab_x,
             cursor.y - origin.top + grab_y,
         );
@@ -335,7 +347,7 @@ impl State {
         if self.resizing.take().is_some() {
             // SAFETY: a plain call; the timer may already be gone.
             let _ = unsafe { KillTimer(Some(self.window), RESIZE_TIMER) };
-            info!(target: "overlay", side = self.layout.joystick_side(), "resizing ended");
+            info!(target: "overlay", side = self.layout.size(), "resizing ended");
         }
     }
 
@@ -348,10 +360,10 @@ impl State {
         let origin = window_rect(self.window);
         let side = self
             .layout
-            .side_after_scroll(f32::from(delta) / WHEEL_NOTCH);
+            .size_after_scroll(f32::from(delta) / WHEEL_NOTCH);
         let (center_x, center_y) = self.layout.joystick_center();
         let center = (origin.left + center_x as i32, origin.top + center_y as i32);
-        let new = Layout::new(side.min(self.max_side()), self.layout.scale());
+        let new = self.layout.resized(side.min(self.max_size()));
         let (new_x, new_y) = new.joystick_center();
         self.resize(side, (center.0 - new_x as i32, center.1 - new_y as i32));
     }
@@ -359,7 +371,7 @@ impl State {
     /// Gives the joystick a new side (at 100% scaling) and puts the window's
     /// top-left corner at `origin`.
     fn resize(&mut self, side: f32, (x, y): (i32, i32)) {
-        let layout = Layout::new(side.min(self.max_side()), self.layout.scale());
+        let layout = self.layout.resized(side.min(self.max_size()));
         if layout.width() == self.layout.width() {
             return;
         }
@@ -375,12 +387,11 @@ impl State {
         }
     }
 
-    /// The largest side, at 100% scaling, that fits the screen the window is on.
-    fn max_side(&self) -> f32 {
+    /// The largest size, at 100% scaling, that fits the screen the window is on.
+    fn max_size(&self) -> f32 {
         let area = work_area(self.window);
-        let pixels =
-            (area.right - area.left).min(area.bottom - area.top - self.layout.title_bar_height());
-        pixels as f32 / self.layout.scale()
+        self.layout
+            .largest_size(area.right - area.left, area.bottom - area.top)
     }
 
     /// A minimized window has no real place on screen; the last one counts.
@@ -388,13 +399,10 @@ impl State {
         // SAFETY: a plain call on this thread's window.
         if !unsafe { IsIconic(self.window) }.as_bool() {
             let origin = window_rect(self.window);
-            self.position = Some((origin.left, origin.top));
+            self.saved.position = Some((origin.left, origin.top));
         }
-        WindowState {
-            position: self.position,
-            joystick_side: self.layout.joystick_side(),
-            opacity: self.opacity,
-        }
+        self.saved.keep_size(&self.layout);
+        self.saved
     }
 
     /// The window moved, changed size or opacity: save it soon.
@@ -444,6 +452,7 @@ impl State {
     }
 
     fn mode_changed(&mut self, mode: Mode) {
+        self.fingers = Fingers::default();
         match mode {
             Mode::Joystick => {
                 self.end_resize();
@@ -604,8 +613,18 @@ impl State {
         let started = Instant::now();
         let mut latest = None;
         let mut last_contact = None;
-        let model = &mut self.model;
+        let mut pad_changed = false;
+        let (model, fingers) = (&mut self.model, &mut self.fingers);
+        let shape = *self.layout.shape();
         let _ = self.reader.input(input, &mut |frame| {
+            if let Shape::Pad(pad) = shape {
+                if model.mode() == Mode::Joystick {
+                    fingers.frame(frame.contacts, |at| pad.line.area_at(at, frame.size));
+                    pad_changed = true;
+                }
+                last_contact = frame.first.or(last_contact);
+                return ControlFlow::Continue(());
+            }
             let Some(contact) = frame.first else {
                 return ControlFlow::Continue(());
             };
@@ -620,6 +639,9 @@ impl State {
             read: started.elapsed(),
             ..Timing::default()
         };
+        if pad_changed {
+            self.stale_since.get_or_insert_with(Instant::now);
+        }
         let Some(state) = latest else {
             return (last_contact, timing);
         };
@@ -635,7 +657,7 @@ impl State {
     }
 
     fn rescale(&mut self, scale: f32) {
-        let layout = Layout::new(self.layout.joystick_side(), scale);
+        let layout = self.layout.rescaled(scale);
         match Surface::new(layout.width(), layout.height()) {
             Ok(surface) => {
                 info!(target: "overlay", scale, "display scaling changed");
@@ -659,9 +681,14 @@ impl State {
         self.stale_since = None;
         self.painted = started;
         let (mode, knob) = (self.model.mode(), self.model.knob());
-        self.painter.paint(&mut self.surface.canvas(), mode, knob);
+        let fingers = self.fingers.all();
+        self.painter
+            .paint(&mut self.surface.canvas(), mode, knob, fingers);
         let painted = Instant::now();
-        if let Err(err) = self.surface.present(self.window, self.opacity.alpha(), at) {
+        if let Err(err) = self
+            .surface
+            .present(self.window, self.saved.opacity.alpha(), at)
+        {
             debug!(target: "overlay", "{err}");
         }
         (painted - started, painted.elapsed())

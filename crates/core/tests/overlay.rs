@@ -100,26 +100,26 @@ fn the_resize_handle_sits_in_the_bottom_right_corner_outside_the_circle() {
 
 #[test]
 fn the_joystick_side_is_reported_at_100_percent_scaling() {
-    assert_eq!(Layout::new(300.0, 1.5).joystick_side(), 300.0);
-    assert_eq!(Layout::new(120.0, 1.0).joystick_side(), 200.0);
+    assert_eq!(Layout::new(300.0, 1.5).size(), 300.0);
+    assert_eq!(Layout::new(120.0, 1.0).size(), 200.0);
 }
 
 #[test]
 fn dragging_the_corner_sizes_the_square_by_the_farther_direction() {
     let layout = Layout::new(240.0, 1.25);
     let bar = layout.title_bar_height();
-    assert_eq!(layout.side_for_corner(400, bar + 300), 320.0);
-    assert_eq!(layout.side_for_corner(300, bar + 400), 320.0);
-    assert_eq!(layout.side_for_corner(10, 10), 200.0);
+    assert_eq!(layout.size_for_corner(400, bar + 300), 320.0);
+    assert_eq!(layout.size_for_corner(300, bar + 400), 320.0);
+    assert_eq!(layout.size_for_corner(10, 10), 200.0);
 }
 
 #[test]
 fn scrolling_grows_and_shrinks_the_joystick_by_a_tenth_per_notch() {
     let layout = Layout::new(300.0, 1.0);
-    assert!((layout.side_after_scroll(1.0) - 330.0).abs() < 1e-3);
-    assert!((layout.side_after_scroll(-1.0) - 300.0 / 1.1).abs() < 1e-3);
-    assert!((layout.side_after_scroll(0.5) - 300.0 * 1.1f32.sqrt()).abs() < 1e-3);
-    assert_eq!(Layout::new(200.0, 1.0).side_after_scroll(-3.0), 200.0);
+    assert!((layout.size_after_scroll(1.0) - 330.0).abs() < 1e-3);
+    assert!((layout.size_after_scroll(-1.0) - 300.0 / 1.1).abs() < 1e-3);
+    assert!((layout.size_after_scroll(0.5) - 300.0 * 1.1f32.sqrt()).abs() < 1e-3);
+    assert_eq!(Layout::new(200.0, 1.0).size_after_scroll(-3.0), 200.0);
 }
 
 #[test]
@@ -350,6 +350,7 @@ fn render(mode: Mode, knob: Deflection) -> Image {
         &layout,
         mode,
         knob,
+        &[],
     );
     Image { layout, pixels }
 }
@@ -489,6 +490,7 @@ fn the_reused_painter_draws_exactly_what_a_fresh_paint_draws() {
                 &layout,
                 mode,
                 knob,
+                &[],
             );
             painter.paint(
                 &mut Canvas {
@@ -498,6 +500,7 @@ fn the_reused_painter_draws_exactly_what_a_fresh_paint_draws() {
                 },
                 mode,
                 knob,
+                &[],
             );
             assert!(reused == fresh, "scale {scale}, {mode:?}, {knob:?}");
         }

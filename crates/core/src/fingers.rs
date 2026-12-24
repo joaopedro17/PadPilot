@@ -12,6 +12,8 @@ pub enum Side {
     Bottom,
 }
 
+pub const MAX_BUTTONS: usize = 6;
+
 /// One line of equal buttons along a whole edge of the touchpad.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ButtonLine {
@@ -28,7 +30,45 @@ pub enum Area {
     Button(usize),
 }
 
+/// A part of the touchpad, in millimeters.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PadRect {
+    pub left: f32,
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+}
+
 impl ButtonLine {
+    /// The part of the touchpad where [`Self::area_at`] gives this button.
+    pub fn button_rect(&self, button: usize, pad: PadSize) -> PadRect {
+        let share = |length: f32, end: usize| length * end as f32 / self.buttons.max(1) as f32;
+        let (mut left, mut right) = (0.0, pad.width_mm);
+        let (mut top, mut bottom) = (0.0, pad.height_mm);
+        match self.side {
+            Side::Left => right = self.width_mm,
+            Side::Right => left = right - self.width_mm,
+            Side::Top => bottom = self.width_mm,
+            Side::Bottom => top = bottom - self.width_mm,
+        }
+        match self.side {
+            Side::Left | Side::Right => {
+                top = share(pad.height_mm, button);
+                bottom = share(pad.height_mm, button + 1);
+            }
+            Side::Top | Side::Bottom => {
+                left = share(pad.width_mm, button);
+                right = share(pad.width_mm, button + 1);
+            }
+        }
+        PadRect {
+            left,
+            top,
+            right,
+            bottom,
+        }
+    }
+
     pub fn area_at(&self, at: Point, pad: PadSize) -> Area {
         let (from_edge, along, length) = match self.side {
             Side::Left => (at.x, at.y, pad.height_mm),
@@ -108,6 +148,11 @@ impl Fingers {
                 at: contact.position,
             });
         }
+        &self.fingers
+    }
+
+    /// As of the last frame.
+    pub fn all(&self) -> &[Finger] {
         &self.fingers
     }
 
