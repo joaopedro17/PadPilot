@@ -143,11 +143,16 @@ For Action RPG only:
 - **Acceleration**: the further the finger slides, the more each millimeter counts, so a
   short slide reaches full speed (default off).
 
+**Profiles** keep up to six setups, for example one for each game or character. Each has its
+own game type, buttons and feel, and shows a picture of itself. Click one to use it; every
+change you make is kept in the one you are using, so use **Copy this one** before trying
+something new.
+
 And also **Log detail**, a button to **open the logs folder**, and **restore defaults**.
 
 The settings live in `%APPDATA%\PadPilot\config.toml`, which explains each value and can
-also be edited by hand. The window's place, size and opacity are in `window.toml` next to
-it.
+also be edited by hand. Next to it, `profiles.toml` holds the profiles, and `window.toml`
+the window's place, size and opacity.
 
 ## Logs
 

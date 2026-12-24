@@ -37,6 +37,7 @@ crates/
     src/touchpad.rs      decoding Precision Touchpad reports
     src/overlay/         window layout, behaviour per mode, and drawing
     src/config.rs        config.toml: reading, and writing while keeping comments
+    src/profiles.rs      profiles.toml: the setups to choose from
     src/window_state.rs  window.toml: place, size, opacity
     src/watchdog.rs      what the watchdog does about what it hears
     examples/            preview.rs (renders the window), icon.rs (makes assets/)
