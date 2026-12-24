@@ -5,9 +5,10 @@
 
 use std::io::Write;
 
+use padpilot_core::action_rpg::PadSettings;
 use padpilot_core::fingers::{Finger, Job, Phase, Side};
 use padpilot_core::overlay::layout::{
-    DEFAULT_JOYSTICK_SIDE, DEFAULT_PAD_WIDTH, Layout, Pad, Shape,
+    DEFAULT_JOYSTICK_SIDE, DEFAULT_PAD_WIDTH, Layout, Shape,
 };
 use padpilot_core::overlay::model::Mode;
 use padpilot_core::overlay::paint::{Canvas, paint};
@@ -25,7 +26,7 @@ fn main() -> std::io::Result<()> {
     let layouts = if args.next().as_deref() == Some("pad") {
         [Side::Left, Side::Right, Side::Top, Side::Bottom]
             .map(|side| {
-                let mut pad = Pad::new(PadSize::TYPICAL);
+                let mut pad = PadSettings::default().pad(PadSize::TYPICAL);
                 pad.line.side = side;
                 Layout::pad(pad, DEFAULT_PAD_WIDTH, scale)
             })

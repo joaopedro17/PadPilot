@@ -1,7 +1,7 @@
 //! Where everything sits in the window: a slim title bar above a round
 //! joystick or a picture of the touchpad. All results are in physical pixels.
 
-use crate::fingers::{ButtonLine, MAX_BUTTONS, Side};
+use crate::fingers::{ButtonLine, MAX_BUTTONS};
 use crate::gamepad::PadButton;
 use crate::touchpad::PadSize;
 
@@ -64,21 +64,6 @@ pub struct Pad {
     pub size: PadSize,
     pub line: ButtonLine,
     pub labels: [PadButton; MAX_BUTTONS],
-}
-
-impl Pad {
-    /// Six buttons on the left.
-    pub fn new(size: PadSize) -> Self {
-        Self {
-            size,
-            line: ButtonLine {
-                side: Side::Left,
-                buttons: MAX_BUTTONS,
-                width_mm: 16.0,
-            },
-            labels: PadButton::DEFAULT_LINE,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

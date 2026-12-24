@@ -1,10 +1,13 @@
 //! Follows every finger on the touchpad and gives each one a job.
 
+use serde::Deserialize;
+
 use crate::stick::Point;
 use crate::touchpad::{PadSize, RawContact};
 
 /// The edge of the touchpad that holds the buttons.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Side {
     Left,
     Right,
@@ -12,14 +15,31 @@ pub enum Side {
     Bottom,
 }
 
+impl Side {
+    /// As the settings file spells it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Left => "left",
+            Self::Right => "right",
+            Self::Top => "top",
+            Self::Bottom => "bottom",
+        }
+    }
+}
+
 pub const MAX_BUTTONS: usize = 6;
 
-/// One line of equal buttons along a whole edge of the touchpad.
+/// How many ordinary buttons the bigger one counts as.
+const BIGGER: f32 = 1.6;
+
+/// One line of buttons along a whole edge of the touchpad.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ButtonLine {
     pub side: Side,
     pub buttons: usize,
     pub width_mm: f32,
+    /// The button that is larger than the others.
+    pub bigger: Option<usize>,
 }
 
 /// What lies under a point of the touchpad.
@@ -42,7 +62,6 @@ pub struct PadRect {
 impl ButtonLine {
     /// The part of the touchpad where [`Self::area_at`] gives this button.
     pub fn button_rect(&self, button: usize, pad: PadSize) -> PadRect {
-        let share = |length: f32, end: usize| length * end as f32 / self.buttons.max(1) as f32;
         let (mut left, mut right) = (0.0, pad.width_mm);
         let (mut top, mut bottom) = (0.0, pad.height_mm);
         match self.side {
@@ -53,12 +72,12 @@ impl ButtonLine {
         }
         match self.side {
             Side::Left | Side::Right => {
-                top = share(pad.height_mm, button);
-                bottom = share(pad.height_mm, button + 1);
+                top = self.start_of(button, pad.height_mm);
+                bottom = self.start_of(button + 1, pad.height_mm);
             }
             Side::Top | Side::Bottom => {
-                left = share(pad.width_mm, button);
-                right = share(pad.width_mm, button + 1);
+                left = self.start_of(button, pad.width_mm);
+                right = self.start_of(button + 1, pad.width_mm);
             }
         }
         PadRect {
@@ -79,9 +98,20 @@ impl ButtonLine {
         if from_edge >= self.width_mm {
             return Area::Character;
         }
-        // The cast turns anything before the first button into 0.
-        let button = (along / length * self.buttons as f32) as usize;
-        Area::Button(button.min(self.buttons.saturating_sub(1)))
+        let button = (1..self.buttons)
+            .take_while(|&next| along >= self.start_of(next, length))
+            .count();
+        Area::Button(button)
+    }
+
+    /// Where a button begins on a line of this length, or the line's end for
+    /// the one after the last.
+    fn start_of(&self, button: usize, length: f32) -> f32 {
+        let units = |before: usize| {
+            let extra = self.bigger.is_some_and(|bigger| bigger < before);
+            before as f32 + if extra { BIGGER - 1.0 } else { 0.0 }
+        };
+        length * units(button) / units(self.buttons.max(1))
     }
 }
 

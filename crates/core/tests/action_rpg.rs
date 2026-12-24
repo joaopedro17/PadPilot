@@ -1,0 +1,175 @@
+use padpilot_core::action_rpg::{GameType, PadSettings, Press};
+use padpilot_core::config::{Config, TEMPLATE};
+use padpilot_core::fingers::{Area, Side};
+use padpilot_core::gamepad::PadButton;
+use padpilot_core::stick::{LiftBehavior, Point};
+use padpilot_core::touchpad::PadSize;
+
+const SIZE: PadSize = PadSize {
+    width_mm: 120.0,
+    height_mm: 60.0,
+};
+
+fn labels(buttons: usize) -> Vec<PadButton> {
+    let settings = PadSettings {
+        buttons,
+        ..PadSettings::default()
+    };
+    let pad = settings.pad(SIZE);
+    assert_eq!(pad.line.buttons, buttons);
+    pad.labels[..buttons].to_vec()
+}
+
+fn changed() -> Config {
+    Config {
+        game_type: GameType::ActionRpg,
+        action_rpg: PadSettings {
+            side: Side::Bottom,
+            buttons: 4,
+            line_width_mm: 22.5,
+            bigger_attack: true,
+            press: Press::SlideAndLift,
+            lift_behavior: LiftBehavior::HoldPosition,
+            actions: [
+                PadButton::Lb,
+                PadButton::Lt,
+                PadButton::Rt,
+                PadButton::DpadUp,
+                PadButton::DpadRight,
+                PadButton::DpadDown,
+            ],
+        },
+        ..Config::default()
+    }
+}
+
+#[test]
+fn a_settings_file_from_before_action_rpg_stays_on_racing() {
+    let config = Config::parse("[stick]\nfull_travel_mm = 10.0\n[log]\nlevel = \"debug\"\n");
+    let config = config.unwrap();
+    assert_eq!(config.game_type, GameType::Racing);
+    assert_eq!(config.action_rpg, PadSettings::default());
+}
+
+#[test]
+fn the_defaults_are_six_equal_buttons_on_the_left() {
+    let settings = PadSettings::default();
+    assert_eq!((settings.side, settings.buttons), (Side::Left, 6));
+    assert_eq!(settings.line_width_mm, 16.0);
+    assert!(!settings.bigger_attack);
+    assert_eq!(settings.press, Press::Tap);
+    assert_eq!(settings.lift_behavior, LiftBehavior::ReturnToCenter);
+}
+
+#[test]
+fn every_choice_reads_back_from_the_template_and_from_an_old_file() {
+    for file in [TEMPLATE, "# my notes\n[stick]\nfull_travel_mm = 9\n"] {
+        let text = changed().write_into(file);
+        assert_eq!(Config::parse(&text).unwrap(), changed(), "{text}");
+        assert!(text.starts_with(&file[..10]), "{text}");
+    }
+    for side in [Side::Left, Side::Right, Side::Top, Side::Bottom] {
+        for press in [Press::Tap, Press::DoubleTap, Press::SlideAndLift] {
+            let mut config = changed();
+            config.action_rpg.side = side;
+            config.action_rpg.press = press;
+            let text = config.write_into(TEMPLATE);
+            assert_eq!(Config::parse(&text).unwrap(), config);
+        }
+    }
+    for button in PadButton::ALL {
+        let mut config = changed();
+        config.action_rpg.actions = [button; 6];
+        let text = config.write_into(TEMPLATE);
+        assert_eq!(Config::parse(&text).unwrap(), config, "{button:?}");
+    }
+}
+
+#[test]
+fn impossible_values_are_rejected_by_name() {
+    for (setting, bad) in [
+        ("buttons", "2"),
+        ("buttons", "7"),
+        ("line_width_mm", "9"),
+        ("line_width_mm", "31"),
+        ("line_width_mm", "nan"),
+        ("side", "\"middle\""),
+        ("press", "\"shake\""),
+        ("actions", "[\"a\"]"),
+        ("actions", "[\"a\", \"b\", \"x\", \"y\", \"rb\", \"jump\"]"),
+    ] {
+        let err = Config::parse(&format!("[action_rpg]\n{setting} = {bad}\n")).unwrap_err();
+        assert!(
+            err.to_string().contains(setting),
+            "{setting} = {bad}: {err}"
+        );
+    }
+    assert!(Config::parse("[game]\ntype = \"chess\"\n").is_err());
+}
+
+#[test]
+fn fewer_buttons_keep_the_ones_in_the_middle() {
+    use PadButton::*;
+    assert_eq!(labels(6), [Rb, X, A, B, Life, Y]);
+    assert_eq!(labels(5), [X, A, B, Life, Y]);
+    assert_eq!(labels(4), [X, A, B, Life]);
+    assert_eq!(labels(3), [A, B, Life]);
+}
+
+#[test]
+fn assigning_changes_the_button_that_is_shown() {
+    let mut settings = PadSettings {
+        buttons: 3,
+        ..PadSettings::default()
+    };
+    settings.assign(2, PadButton::Lt);
+    let pad = settings.pad(SIZE);
+    assert_eq!(pad.labels[..3], [PadButton::A, PadButton::B, PadButton::Lt]);
+    settings.assign(9, PadButton::Rt);
+    assert_eq!(settings.pad(SIZE), pad);
+}
+
+#[test]
+fn assigning_an_action_already_on_the_line_swaps_the_two() {
+    let mut settings = PadSettings::default();
+    settings.assign(0, PadButton::A);
+    use PadButton::*;
+    assert_eq!(settings.actions, [A, X, Rb, B, Life, Y]);
+    settings.assign(0, PadButton::A);
+    assert_eq!(settings.actions, [A, X, Rb, B, Life, Y]);
+}
+
+#[test]
+fn the_bigger_attack_button_takes_more_of_the_line() {
+    let mut settings = PadSettings {
+        bigger_attack: true,
+        ..PadSettings::default()
+    };
+    let length = |settings: &PadSettings, button| {
+        let pad = settings.pad(SIZE);
+        let rect = pad.line.button_rect(button, SIZE);
+        rect.bottom - rect.top
+    };
+    // A is third. It counts as 1.6 of the others: 60 mm / 6.6.
+    assert!((length(&settings, 2) - 1.6 * 60.0 / 6.6).abs() < 1e-3);
+    for other in [0, 1, 3, 4, 5] {
+        assert!((length(&settings, other) - 60.0 / 6.6).abs() < 1e-3);
+    }
+    let total: f32 = (0..6).map(|button| length(&settings, button)).sum();
+    assert!((total - 60.0).abs() < 1e-3);
+
+    let line = settings.pad(SIZE).line;
+    for button in 0..6 {
+        let rect = line.button_rect(button, SIZE);
+        for y in [rect.top + 0.01, rect.bottom - 0.01] {
+            let area = line.area_at(Point { x: 5.0, y }, SIZE);
+            assert_eq!(area, Area::Button(button), "{y}");
+        }
+    }
+
+    // It follows the attack, and does nothing when no button attacks.
+    settings.assign(0, PadButton::A);
+    assert!(length(&settings, 0) > 14.0);
+    settings.assign(0, PadButton::Lt);
+    assert!((length(&settings, 0) - 10.0).abs() < 1e-3);
+}

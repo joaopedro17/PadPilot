@@ -1,6 +1,7 @@
 //! Platform-independent PadPilot logic. Nothing here may depend on an
 //! operating system API, so everything is testable without hardware.
 
+pub mod action_rpg;
 pub mod config;
 pub mod fingers;
 pub mod gamepad;

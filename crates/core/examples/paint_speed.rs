@@ -4,8 +4,9 @@
 
 use std::time::Instant;
 
+use padpilot_core::action_rpg::PadSettings;
 use padpilot_core::fingers::{Finger, Job, Phase};
-use padpilot_core::overlay::layout::{Layout, Pad};
+use padpilot_core::overlay::layout::Layout;
 use padpilot_core::overlay::model::Mode;
 use padpilot_core::overlay::paint::{Canvas, Painter};
 use padpilot_core::stick::{Deflection, Point};
@@ -16,7 +17,7 @@ const FRAMES: usize = 2000;
 fn main() -> std::io::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let layout = if args.iter().any(|arg| arg == "pad") {
-        Layout::pad(Pad::new(PadSize::TYPICAL), 360.0, 1.25)
+        Layout::pad(PadSettings::default().pad(PadSize::TYPICAL), 360.0, 1.25)
     } else {
         Layout::new(200.0, 1.25)
     };

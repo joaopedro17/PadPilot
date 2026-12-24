@@ -2,8 +2,11 @@
 //! a misspelled or impossible one is an error, so it is never silently ignored.
 
 use serde::Deserialize;
-use toml_edit::{DocumentMut, Item, Table, value};
+use toml_edit::{Array, DocumentMut, Item, Table, value};
 
+use crate::action_rpg::{BUTTONS, GameType, LINE_WIDTH_MM, PadSettings, Press};
+use crate::fingers::{MAX_BUTTONS, Side};
+use crate::gamepad::PadButton;
 use crate::stick::{
     DEFAULT_DEAD_ZONE, DEFAULT_FULL_TRAVEL, LiftBehavior, SettingsError, StickSettings,
 };
@@ -13,7 +16,30 @@ pub const SHOW_SETTINGS: u8 = b's';
 
 /// Written for new users. Must hold exactly the defaults.
 pub const TEMPLATE: &str = "\
-# PadPilot settings. Changes take effect the next time PadPilot starts.
+# PadPilot settings. Changes take effect right away, except the log level.
+
+[game]
+# \"racing\"      one finger steers a round joystick
+# \"action_rpg\"  one finger runs the character, others press a line of buttons
+type = \"racing\"
+
+[action_rpg]
+# The edge of the touchpad with the buttons: \"left\", \"right\", \"top\" or \"bottom\".
+side = \"left\"
+# How many buttons, from 3 to 6, and how wide their line is, from 10 to 30.
+buttons = 6
+line_width_mm = 16
+# Makes the attack button, \"a\", larger than the others.
+bigger_attack = false
+# How a button is pressed: \"tap\", \"double_tap\" or \"slide_and_lift\".
+press = \"tap\"
+# When the running finger lifts: \"return_to_center\" stops the character,
+# \"hold_position\" keeps it running.
+lift_behavior = \"return_to_center\"
+# What each button does, from the top or from the left: \"a\", \"b\", \"x\", \"y\",
+# \"lb\", \"rb\", \"lt\", \"rt\", \"life\" (left on the D-pad), \"dpad_right\",
+# \"dpad_up\" or \"dpad_down\". Fewer buttons use the ones in the middle.
+actions = [\"rb\", \"x\", \"a\", \"b\", \"life\", \"y\"]
 
 [stick]
 # Sensitivity: how far your finger moves on the touchpad, in millimetres,
@@ -46,6 +72,8 @@ pub enum LogLevel {
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Config {
+    pub game_type: GameType,
+    pub action_rpg: PadSettings,
     pub stick: StickSettings,
     pub log_level: LogLevel,
 }
@@ -83,11 +111,21 @@ impl Config {
             let factor = 10f64.powi(places);
             (f64::from(number) * factor).round() / factor
         };
-        for section in ["stick", "log"] {
+        for section in ["game", "action_rpg", "stick", "log"] {
             if !document.contains_table(section) {
                 document.insert(section, Item::Table(Table::new()));
             }
         }
+        document["game"]["type"] = value(self.game_type.name());
+        let pad = &self.action_rpg;
+        let section = &mut document["action_rpg"];
+        section["side"] = value(pad.side.name());
+        section["buttons"] = value(pad.buttons as i64);
+        section["line_width_mm"] = value(rounded(pad.line_width_mm, 1));
+        section["bigger_attack"] = value(pad.bigger_attack);
+        section["press"] = value(pad.press.name());
+        section["lift_behavior"] = value(lift_name(pad.lift_behavior));
+        section["actions"] = value(Array::from_iter(pad.actions.map(PadButton::name)));
         let stick = &self.stick;
         document["stick"]["full_travel_mm"] = value(rounded(stick.full_travel(), 1));
         document["stick"]["dead_zone"] = value(rounded(stick.dead_zone(), 2));
@@ -98,12 +136,8 @@ impl Config {
 
     pub fn parse(text: &str) -> Result<Self, ConfigError> {
         let file: File = toml::from_str(text).map_err(|err| ConfigError(err.to_string()))?;
-        let lift_behavior = match file.stick.lift_behavior {
-            Lift::ReturnToCenter => LiftBehavior::ReturnToCenter,
-            Lift::HoldPosition => LiftBehavior::HoldPosition,
-        };
         let stick = StickSettings::new(
-            lift_behavior,
+            file.stick.lift_behavior.into(),
             file.stick.full_travel_mm,
             file.stick.dead_zone,
         )
@@ -119,6 +153,8 @@ impl Config {
             )
         })?;
         Ok(Self {
+            game_type: file.game.kind,
+            action_rpg: file.action_rpg.check()?,
             stick,
             log_level: file.log.level,
         })
@@ -147,8 +183,70 @@ fn level_name(level: LogLevel) -> &'static str {
 #[derive(Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
 struct File {
+    game: GameSection,
+    action_rpg: ActionRpgSection,
     stick: StickSection,
     log: LogSection,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
+struct GameSection {
+    #[serde(rename = "type")]
+    kind: GameType,
+}
+
+#[derive(Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct ActionRpgSection {
+    side: Side,
+    buttons: usize,
+    line_width_mm: f32,
+    bigger_attack: bool,
+    press: Press,
+    lift_behavior: Lift,
+    actions: [PadButton; MAX_BUTTONS],
+}
+
+impl Default for ActionRpgSection {
+    fn default() -> Self {
+        let defaults = PadSettings::default();
+        Self {
+            side: defaults.side,
+            buttons: defaults.buttons,
+            line_width_mm: defaults.line_width_mm,
+            bigger_attack: defaults.bigger_attack,
+            press: defaults.press,
+            lift_behavior: Lift::ReturnToCenter,
+            actions: defaults.actions,
+        }
+    }
+}
+
+impl ActionRpgSection {
+    fn check(self) -> Result<PadSettings, ConfigError> {
+        if !BUTTONS.contains(&self.buttons) {
+            let (min, max) = (BUTTONS.start(), BUTTONS.end());
+            return Err(ConfigError(format!(
+                "[action_rpg] buttons must be from {min} to {max}"
+            )));
+        }
+        if !LINE_WIDTH_MM.contains(&self.line_width_mm) {
+            let (min, max) = (LINE_WIDTH_MM.start(), LINE_WIDTH_MM.end());
+            return Err(ConfigError(format!(
+                "[action_rpg] line_width_mm must be from {min} to {max}"
+            )));
+        }
+        Ok(PadSettings {
+            side: self.side,
+            buttons: self.buttons,
+            line_width_mm: self.line_width_mm,
+            bigger_attack: self.bigger_attack,
+            press: self.press,
+            lift_behavior: self.lift_behavior.into(),
+            actions: self.actions,
+        })
+    }
 }
 
 #[derive(Deserialize)]
@@ -174,6 +272,15 @@ impl Default for StickSection {
 enum Lift {
     ReturnToCenter,
     HoldPosition,
+}
+
+impl From<Lift> for LiftBehavior {
+    fn from(lift: Lift) -> Self {
+        match lift {
+            Lift::ReturnToCenter => Self::ReturnToCenter,
+            Lift::HoldPosition => Self::HoldPosition,
+        }
+    }
 }
 
 #[derive(Deserialize, Default)]

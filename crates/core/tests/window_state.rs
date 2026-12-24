@@ -35,6 +35,7 @@ fn each_window_shape_keeps_its_own_size() {
             side: Side::Left,
             buttons: 6,
             width_mm: 16.0,
+            bigger: None,
         },
         labels: PadButton::DEFAULT_LINE,
     };

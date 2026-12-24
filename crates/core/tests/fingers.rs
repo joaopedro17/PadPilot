@@ -12,6 +12,7 @@ fn line(side: Side) -> ButtonLine {
         side,
         buttons: 6,
         width_mm: 16.0,
+        bigger: None,
     }
 }
 

@@ -288,6 +288,13 @@ const LETTER_R: &[Line] = &[
     ((1.0, 0.2), (-3.5, 0.2)),
     ((0.3, 0.2), (3.6, 6.0)),
 ];
+const LETTER_L: &[Line] = &[((-3.0, -6.0), (-3.0, 6.0)), ((-3.0, 6.0), (3.4, 6.0))];
+const LETTER_T: &[Line] = &[((-4.0, -6.0), (4.0, -6.0)), ((0.0, -6.0), (0.0, 6.0))];
+const ARROW_UP: &[Line] = &[
+    ((0.0, -6.0), (0.0, 6.0)),
+    ((-4.5, -1.5), (0.0, -6.0)),
+    ((4.5, -1.5), (0.0, -6.0)),
+];
 const LETTER_X: &[Line] = &[((-4.0, -6.0), (4.0, 6.0)), ((-4.0, 6.0), (4.0, -6.0))];
 const LETTER_Y: &[Line] = &[
     ((-4.0, -6.0), (0.0, 0.2)),
@@ -310,12 +317,19 @@ fn lines(lines: &[Line], at: (f32, f32)) -> f32 {
 
 /// Distance to a button's label, centered on the origin.
 fn label_distance(label: PadButton, (x, y): (f32, f32)) -> f32 {
+    let pair = |first, second| lines(first, (x + 5.0, y)).min(lines(second, (x - 5.0, y)));
     match label {
         PadButton::A => lines(LETTER_A, (x, y)),
         PadButton::B => lines(LETTER_B, (x, y)),
         PadButton::X => lines(LETTER_X, (x, y)),
         PadButton::Y => lines(LETTER_Y, (x, y)),
-        PadButton::Rb => lines(LETTER_R, (x + 5.0, y)).min(lines(LETTER_B, (x - 5.0, y))),
+        PadButton::Lb => pair(LETTER_L, LETTER_B),
+        PadButton::Rb => pair(LETTER_R, LETTER_B),
+        PadButton::Lt => pair(LETTER_L, LETTER_T),
+        PadButton::Rt => pair(LETTER_R, LETTER_T),
+        PadButton::DpadUp => lines(ARROW_UP, (x, y)),
+        PadButton::DpadDown => lines(ARROW_UP, (x, -y)),
+        PadButton::DpadRight => lines(ARROW_UP, (y, -x)),
         PadButton::Life => {
             let from_bulb = length(x, y - 2.0) - 4.8;
             // Half full.

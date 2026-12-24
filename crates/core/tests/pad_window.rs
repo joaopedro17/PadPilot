@@ -21,6 +21,7 @@ fn pad(side: Side) -> Pad {
             side,
             buttons: 6,
             width_mm: 16.0,
+            bigger: None,
         },
         labels: PadButton::DEFAULT_LINE,
     }
@@ -281,8 +282,8 @@ fn every_button_shows_its_own_label() {
         shape.labels = labels;
         render(&Layout::pad(shape, 360.0, 1.0), Mode::Normal, &[]).pixels
     };
-    for (i, one) in PadButton::DEFAULT_LINE.into_iter().enumerate() {
-        for other in &PadButton::DEFAULT_LINE[i + 1..] {
+    for (i, one) in PadButton::ALL.into_iter().enumerate() {
+        for other in &PadButton::ALL[i + 1..] {
             assert!(
                 blank_line([one; 6]) != blank_line([*other; 6]),
                 "{one:?} {other:?}"
