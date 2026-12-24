@@ -8,6 +8,7 @@ use crate::action_rpg::{BUTTONS, GameType, LINE_WIDTH_MM, PadSettings, Placement
 use crate::fingers::{MAX_BUTTONS, PadRect, Side};
 use crate::free_buttons::{FreeButton, FreeButtons};
 use crate::gamepad::PadButton;
+use crate::profiles::MAX_PROFILES;
 use crate::stick::{
     DEFAULT_DEAD_ZONE, DEFAULT_FULL_TRAVEL, LiftBehavior, SettingsError, StickSettings,
 };
@@ -23,6 +24,8 @@ pub const TEMPLATE: &str = "\
 # \"racing\"      one finger steers a round joystick
 # \"action_rpg\"  one finger runs the character, others press a line of buttons
 type = \"racing\"
+# Which profile of the settings window this is, from 1 to 6.
+profile = 1
 
 [action_rpg]
 # \"line\" puts the buttons along one edge of the touchpad. \"free\" puts each one
@@ -81,16 +84,36 @@ pub enum LogLevel {
     Trace,
 }
 
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Config {
+    /// From 1 to [`MAX_PROFILES`].
+    pub profile: usize,
     pub game_type: GameType,
     pub action_rpg: PadSettings,
     pub stick: StickSettings,
     pub log_level: LogLevel,
 }
 
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            profile: 1,
+            game_type: GameType::default(),
+            action_rpg: PadSettings::default(),
+            stick: StickSettings::default(),
+            log_level: LogLevel::default(),
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct ConfigError(String);
+
+impl ConfigError {
+    pub(crate) fn new(problem: impl std::fmt::Display) -> Self {
+        Self(problem.to_string())
+    }
+}
 
 impl std::fmt::Display for ConfigError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -128,6 +151,7 @@ impl Config {
             }
         }
         document["game"]["type"] = value(self.game_type.name());
+        document["game"]["profile"] = value(self.profile as i64);
         let pad = &self.action_rpg;
         let section = &mut document["action_rpg"];
         section["placement"] = value(pad.placement.name());
@@ -176,7 +200,13 @@ impl Config {
             file.stick.dead_zone,
         )
         .map_err(|err| stick_error("stick", err))?;
+        if !(1..=MAX_PROFILES).contains(&file.game.profile) {
+            return Err(ConfigError(format!(
+                "[game] profile must be from 1 to {MAX_PROFILES}"
+            )));
+        }
         Ok(Self {
+            profile: file.game.profile,
             game_type: file.game.kind,
             action_rpg: file.action_rpg.check()?,
             stick,
@@ -222,11 +252,21 @@ struct File {
     log: LogSection,
 }
 
-#[derive(Deserialize, Default)]
+#[derive(Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct GameSection {
     #[serde(rename = "type")]
     kind: GameType,
+    profile: usize,
+}
+
+impl Default for GameSection {
+    fn default() -> Self {
+        Self {
+            kind: GameType::default(),
+            profile: 1,
+        }
+    }
 }
 
 #[derive(Deserialize)]

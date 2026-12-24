@@ -8,6 +8,7 @@ pub mod free_buttons;
 pub mod gamepad;
 pub mod overlay;
 mod presses;
+pub mod profiles;
 pub mod stall;
 pub mod stick;
 pub mod taps;

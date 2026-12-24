@@ -1,4 +1,4 @@
-//! The three pages of settings.
+//! The pages with the settings of a profile, and the log.
 
 use std::ops::RangeInclusive;
 
@@ -290,7 +290,7 @@ pub fn more(ui: &mut egui::Ui, config: &mut Config) -> Option<Action> {
     action
 }
 
-fn heading(ui: &mut egui::Ui, text: &str) {
+pub fn heading(ui: &mut egui::Ui, text: &str) {
     ui.add_space(6.0);
     ui.label(RichText::new(text).heading());
 }

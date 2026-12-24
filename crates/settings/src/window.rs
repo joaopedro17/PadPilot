@@ -4,6 +4,7 @@
 mod pages;
 mod pictures;
 mod preview;
+mod profiles;
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -13,6 +14,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, FontId, TextStyle, Vec2};
 use padpilot_core::config::{Config, SHOW_SETTINGS, TEMPLATE};
+use padpilot_core::profiles::Profiles;
 use padpilot_core::touchpad::PadSize;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use tracing::{Level, error, info, warn};
@@ -37,16 +39,18 @@ enum Page {
     #[default]
     Layout,
     Feel,
+    Profiles,
     More,
 }
 
 impl Page {
-    const ALL: [Self; 3] = [Self::Layout, Self::Feel, Self::More];
+    const ALL: [Self; 4] = [Self::Layout, Self::Feel, Self::Profiles, Self::More];
 
     fn title(self) -> &'static str {
         match self {
             Self::Layout => "Layout",
             Self::Feel => "Feel",
+            Self::Profiles => "Profiles",
             Self::More => "More",
         }
     }
@@ -98,8 +102,11 @@ pub fn run(asked: Options) -> ExitCode {
         return ExitCode::FAILURE;
     };
     let path = padpilot_logging::config_path();
-    let (config, problem) = read(&path);
-    info!(target: "settings", path = %path.display(), ?config, ?problem, ?asked, "settings window started");
+    let profiles_path = path.with_file_name("profiles.toml");
+    let (mut profiles, profiles_problem) = read_profiles(&profiles_path);
+    let (config, problem) = read(&path, &profiles);
+    profiles.keep(&config);
+    info!(target: "settings", path = %path.display(), ?config, ?problem, ?profiles_problem, ?asked, "settings window started");
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -116,6 +123,10 @@ pub fn run(asked: Options) -> ExitCode {
         logs,
         config,
         problem,
+        profiles_path,
+        profiles,
+        profiles_problem,
+        deleted: None,
         unsaved_since: None,
         page: asked.page,
         preview: Preview::new(asked.pad),
@@ -154,6 +165,12 @@ struct SettingsWindow {
     config: Config,
     /// What was wrong with the file when the window opened.
     problem: Option<String>,
+    profiles_path: PathBuf,
+    profiles: Profiles,
+    /// What was wrong with the profiles; their file is set aside, not lost.
+    profiles_problem: Option<String>,
+    /// The last deleted profile, to bring it back.
+    deleted: Option<Config>,
     unsaved_since: Option<Instant>,
     page: Page,
     preview: Preview,
@@ -212,14 +229,36 @@ fn center_on_cursor_screen(creation: &eframe::CreationContext<'_>) {
     }
 }
 
-fn read(path: &Path) -> (Config, Option<String>) {
+/// Without a usable file, a kept profile is used, so that saving never puts
+/// the defaults over one.
+fn read(path: &Path, profiles: &Profiles) -> (Config, Option<String>) {
+    let fallback = || profiles.all().next().cloned().unwrap_or_default();
     match std::fs::read_to_string(path) {
         Ok(text) => match Config::parse(&text) {
             Ok(config) => (config, None),
-            Err(err) => (Config::default(), Some(err.to_string())),
+            Err(err) => (
+                fallback(),
+                Some(format!(
+                    "config.toml has a mistake and was not used:\n{err}\nChanging a setting rewrites the file."
+                )),
+            ),
         },
-        Err(_) => (Config::default(), None),
+        Err(_) => (fallback(), None),
     }
+}
+
+fn read_profiles(path: &Path) -> (Profiles, Option<String>) {
+    let problem = match std::fs::read_to_string(path) {
+        Ok(text) => match Profiles::parse(&text) {
+            Ok(profiles) => return (profiles, None),
+            Err(err) => err.to_string(),
+        },
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            return (Profiles::default(), None);
+        }
+        Err(err) => err.to_string(),
+    };
+    (Profiles::default(), Some(problem))
 }
 
 impl eframe::App for SettingsWindow {
@@ -249,9 +288,12 @@ impl eframe::App for SettingsWindow {
 impl SettingsWindow {
     fn controls(&mut self, ui: &mut egui::Ui) {
         if let Some(problem) = &self.problem {
+            ui.colored_label(ui.visuals().warn_fg_color, problem);
+        }
+        if let Some(problem) = &self.profiles_problem {
             ui.colored_label(
                 ui.visuals().warn_fg_color,
-                format!("config.toml has a mistake and was not used:\n{problem}\nChanging a setting rewrites the file."),
+                format!("The other profiles could not be read:\n{problem}\nTheir file will be kept as profiles-old.toml."),
             );
         }
         ui.horizontal(|ui| {
@@ -287,20 +329,38 @@ impl SettingsWindow {
         match self.page {
             Page::Layout => pages::layout(ui, &mut self.config, &mut self.preview),
             Page::Feel => pages::feel(ui, &mut self.config),
+            Page::Profiles => profiles::page(
+                ui,
+                &mut self.config,
+                &mut self.profiles,
+                &mut self.deleted,
+                &mut self.preview,
+            ),
             Page::More => match pages::more(ui, &mut self.config) {
                 Some(pages::Action::OpenLogs) => self.open_logs(),
                 Some(pages::Action::RestoreDefaults) => {
                     info!(target: "settings", "defaults restored");
-                    self.config = Config::default();
+                    self.config = Config {
+                        profile: self.config.profile,
+                        ..Config::default()
+                    };
                 }
                 None => {}
             },
         }
     }
 
-    /// Writes the settings into the file as it is now, keeping its comments.
+    /// Writes the profiles, then the settings in use into their file as it is
+    /// now, keeping its comments. That file says which profile it holds, so
+    /// stopping in between never mixes two profiles.
     fn save(&mut self) {
         self.unsaved_since = None;
+        if let Err(err) = self.save_profiles() {
+            // The settings file may be the only place that has the last ones.
+            error!(target: "settings", path = %self.profiles_path.display(), "cannot save the profiles: {err}");
+            self.problem = Some(format!("The profiles cannot be saved: {err}"));
+            return;
+        }
         let current = std::fs::read_to_string(&self.path).unwrap_or_else(|_| TEMPLATE.to_owned());
         let text = self.config.write_into(&current.replace("\r\n", "\n"));
         match padpilot_logging::write_text_file(&self.path, &text) {
@@ -312,6 +372,16 @@ impl SettingsWindow {
                 error!(target: "settings", path = %self.path.display(), "cannot save the settings: {err}")
             }
         }
+    }
+
+    fn save_profiles(&mut self) -> std::io::Result<()> {
+        if self.profiles_problem.is_some() {
+            let old = self.profiles_path.with_file_name("profiles-old.toml");
+            std::fs::rename(&self.profiles_path, old)?;
+            self.profiles_problem = None;
+        }
+        self.profiles.keep(&self.config);
+        padpilot_logging::write_text_file(&self.profiles_path, &self.profiles.write())
     }
 
     fn open_logs(&self) {

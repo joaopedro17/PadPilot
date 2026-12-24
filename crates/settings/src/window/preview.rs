@@ -50,6 +50,14 @@ impl Preview {
         }
     }
 
+    /// For another profile: nothing is selected or can be undone in it yet.
+    pub fn start_over(&mut self) {
+        self.selected = 0;
+        self.refused = false;
+        self.discarded = None;
+        self.dragged = None;
+    }
+
     /// With `placing`, free buttons can be moved.
     pub fn show(&mut self, ui: &mut egui::Ui, config: &mut Config, placing: bool) {
         ui.set_width(WIDTH);
