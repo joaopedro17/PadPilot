@@ -13,6 +13,7 @@ use super::pictures::{self, Picture};
 
 const TRAVEL_MM: RangeInclusive<f32> = 3.0..=30.0;
 const DEAD_ZONE_PERCENT: RangeInclusive<f32> = 0.0..=30.0;
+const ACCELERATION_PERCENT: RangeInclusive<f32> = 0.0..=100.0;
 
 pub enum Action {
     OpenLogs,
@@ -80,11 +81,6 @@ pub fn layout(ui: &mut egui::Ui, config: &mut Config, size: PadSize) {
 
 pub fn feel(ui: &mut egui::Ui, config: &mut Config) {
     let is_racing = config.game_type == GameType::Racing;
-    let stick = config.stick;
-    let mut travel = stick.full_travel();
-    let mut dead_zone = stick.dead_zone() * 100.0;
-    let mut racing_lift = stick.lift_behavior();
-
     if !is_racing {
         let press = &mut config.action_rpg.press;
         heading(ui, "How to press a button");
@@ -98,42 +94,72 @@ pub fn feel(ui: &mut egui::Ui, config: &mut Config) {
             }
         });
         ui.label(match press {
-            Press::Tap => "Touch a button to press it. It stays pressed until you lift.",
-            Press::DoubleTap => "Touch a button twice to press it. Avoids presses by accident.",
-            Press::SlideAndLift => {
-                "Slide to the button you want, then lift to press it. It cannot be held down."
-            }
+            Press::Tap => "Stays pressed until you lift your finger.",
+            Press::DoubleTap => "Touch twice. Avoids presses by accident.",
+            Press::SlideAndLift => "Presses where you lift. Cannot be held down.",
         });
     }
 
-    heading(ui, "When you lift your finger");
-    let (lift, texts) = if is_racing {
-        (&mut racing_lift, ["Spring back", "Hold position"])
+    // Each game type has its own.
+    let stick = if is_racing {
+        &mut config.stick
     } else {
-        let lift = &mut config.action_rpg.lift_behavior;
-        (lift, ["Stop", "Keep running"])
+        &mut config.action_rpg.stick
+    };
+    let mut lift = stick.lift_behavior();
+    let mut travel = stick.full_travel();
+    let mut dead_zone = stick.dead_zone() * 100.0;
+    let mut acceleration = stick.acceleration() * 100.0;
+
+    heading(ui, "When you lift your finger");
+    let texts = if is_racing {
+        ["Spring back", "Hold position"]
+    } else {
+        ["Stop", "Keep running"]
     };
     ui.horizontal(|ui| {
         for (choice, text) in [LiftBehavior::ReturnToCenter, LiftBehavior::HoldPosition]
             .into_iter()
             .zip(texts)
         {
-            pictures::choice(ui, 2, lift, choice, text, &Picture::Lift(choice));
+            pictures::choice(ui, 2, &mut lift, choice, text, &Picture::Lift(choice));
         }
     });
 
     heading(ui, "Sensitivity");
-    ui.label("Finger travel from the center to 100%. Smaller is sharper.");
+    ui.label("Finger travel to reach 100%. Smaller is sharper.");
     slider(ui, &mut travel, TRAVEL_MM, 0.5, |mm| format!("{mm:.1} mm"));
 
+    if !is_racing {
+        heading(ui, "Acceleration");
+        ui.label("The further you slide, the more it counts.");
+        slider(
+            ui,
+            &mut acceleration,
+            ACCELERATION_PERCENT,
+            5.0,
+            |percent| {
+                if percent == 0.0 {
+                    "Off".to_owned()
+                } else {
+                    format!("{percent:.0} %")
+                }
+            },
+        );
+    }
+
     heading(ui, "Dead zone");
-    ui.label("The part around the center that does nothing.");
+    if is_racing {
+        ui.label("The part around the center that does nothing.");
+    }
     slider(ui, &mut dead_zone, DEAD_ZONE_PERCENT, 1.0, |percent| {
         format!("{percent:.0} %")
     });
 
-    if let Ok(changed) = StickSettings::new(racing_lift, travel, dead_zone / 100.0) {
-        config.stick = changed;
+    let changed = StickSettings::new(lift, travel, dead_zone / 100.0)
+        .and_then(|changed| changed.with_acceleration(acceleration / 100.0));
+    if let Ok(changed) = changed {
+        *stick = changed;
     }
 }
 

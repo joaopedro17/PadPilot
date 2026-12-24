@@ -3,18 +3,22 @@
 
 use std::ops::Range;
 
-use super::{Canvas, Grip, ICON, ICON_ALPHA, Pixel, RING, RING_ACTIVE, Rgb, WELL};
+use super::{Canvas, Grip, ICON, ICON_ALPHA, Light, Pixel, RING, RING_ACTIVE, Rgb, Touches, WELL};
 use super::{TitleBar, coverage, fill, length, mix, shade, stroke};
-use crate::fingers::{Finger, Job, MAX_BUTTONS, Phase};
+use crate::fingers::{Finger, Job, MAX_BUTTONS, Phase, Side};
 use crate::gamepad::PadButton;
 use crate::overlay::layout::{Layout, PAD_CORNER, Pad, rounded_box};
 use crate::overlay::model::Mode;
+use crate::stick::Deflection;
 
 const BORDER: f32 = 4.0;
 /// Between a button and its neighbors, and between it and the border.
 const BUTTON_GAP: f32 = 1.5;
 const BUTTON_CORNER: f32 = 5.0;
 const BUTTON: Rgb = [0.19, 0.19, 0.215];
+/// As a share of half the smaller side of the character area.
+const GAUGE_RADIUS: f32 = 0.55;
+const GAUGE_KNOB: f32 = 7.0;
 const DOT_RADIUS: f32 = 8.0;
 const DOT: Rgb = [0.93, 0.93, 0.95];
 const DOT_IGNORED: Rgb = [0.4, 0.4, 0.43];
@@ -24,15 +28,17 @@ pub(super) fn paint(
     layout: &Layout,
     pad: &Pad,
     mode: Mode,
-    fingers: &[Finger],
+    knob: Deflection,
+    touches: &Touches<'_>,
 ) {
-    let (bar, scene) = (TitleBar::new(layout, mode), Scene::new(layout, pad, mode));
+    let bar = TitleBar::new(layout, mode);
+    let scene = Scene::new(layout, pad, mode, knob);
     let bar_height = layout.title_bar_height() as usize;
     fill(canvas, |y, at| {
         if y < bar_height {
             bar.pixel(at)
         } else {
-            scene.pixel(at, fingers)
+            scene.pixel(at, touches)
         }
     });
 }
@@ -59,7 +65,8 @@ impl Painter {
         layout: &Layout,
         pad: &Pad,
         mode: Mode,
-        fingers: &[Finger],
+        knob: Deflection,
+        touches: &Touches<'_>,
     ) {
         let size = (canvas.width, canvas.height);
         let background = match self.background.take() {
@@ -71,7 +78,8 @@ impl Painter {
                     height: size.1,
                     pixels: &mut packed,
                 };
-                paint(&mut blank, layout, pad, mode, &[]);
+                let nothing = (Deflection::NEUTRAL, Touches::default());
+                paint(&mut blank, layout, pad, mode, nothing.0, &nothing.1);
                 Background { mode, size, packed }
             }
         };
@@ -79,13 +87,19 @@ impl Painter {
         canvas.pixels[..shared].copy_from_slice(&background.packed[..shared]);
         self.background = Some(background);
 
-        let scene = Scene::new(layout, pad, mode);
-        for finger in on_the_pad(fingers) {
-            let reach = DOT_RADIUS * scene.scale;
-            scene.redraw(canvas, scene.dot(finger), (reach, reach), fingers);
-            if let Some(button) = scene.pressed(finger) {
-                scene.redraw(canvas, button.center, button.half, fingers);
+        let scene = Scene::new(layout, pad, mode, knob);
+        if knob != Deflection::NEUTRAL {
+            let (center, half) = scene.gauge.moving_part(scene.scale);
+            scene.redraw(canvas, center, half, touches);
+        }
+        for (button, light) in scene.lit(touches) {
+            if light != Light::Off {
+                scene.redraw(canvas, button.center, button.half, touches);
             }
+        }
+        for finger in on_the_pad(touches.fingers) {
+            let reach = DOT_RADIUS * scene.scale;
+            scene.redraw(canvas, scene.dot(finger), (reach, reach), touches);
         }
     }
 }
@@ -114,10 +128,59 @@ struct Scene {
     /// Pixels per millimeter of the touchpad.
     per_mm: (f32, f32),
     grip: Option<Grip>,
+    gauge: Gauge,
+}
+
+/// Where the character is running and how hard, in the middle of the area
+/// that controls it.
+struct Gauge {
+    center: (f32, f32),
+    radius: f32,
+    knob: (f32, f32),
+    is_running: bool,
+}
+
+impl Gauge {
+    fn new(area: (f32, f32), half: (f32, f32), knob: Deflection) -> Self {
+        let radius = GAUGE_RADIUS * half.0.min(half.1);
+        Self {
+            center: area,
+            radius,
+            knob: (area.0 + knob.x() * radius, area.1 - knob.y() * radius),
+            is_running: knob != Deflection::NEUTRAL,
+        }
+    }
+
+    /// The box around the line and the knob, as its center and half its size.
+    fn moving_part(&self, scale: f32) -> ((f32, f32), (f32, f32)) {
+        let span = |from: f32, to: f32| {
+            let half = (to - from).abs() / 2.0 + GAUGE_KNOB * scale;
+            ((from + to) / 2.0, half)
+        };
+        let (x, half_width) = span(self.center.0, self.knob.0);
+        let (y, half_height) = span(self.center.1, self.knob.1);
+        ((x, y), (half_width, half_height))
+    }
+
+    fn cover(&self, pixel: &mut Pixel, at: (f32, f32), scale: f32) {
+        let from_center = length(at.0 - self.center.0, at.1 - self.center.1);
+        if from_center > self.radius + (GAUGE_KNOB + 1.0) * scale {
+            return;
+        }
+        let from_ring = (from_center - self.radius).abs() - scale;
+        pixel.cover(RING, coverage(from_ring));
+        if !self.is_running {
+            pixel.cover(RING, coverage(from_center - 3.0 * scale));
+            return;
+        }
+        let from_line = stroke(at, self.center, self.knob, 2.0 * scale);
+        let from_knob = length(at.0 - self.knob.0, at.1 - self.knob.1) - GAUGE_KNOB * scale;
+        pixel.cover(RING_ACTIVE, coverage(from_line.min(from_knob)));
+    }
 }
 
 impl Scene {
-    fn new(layout: &Layout, pad: &Pad, mode: Mode) -> Self {
+    fn new(layout: &Layout, pad: &Pad, mode: Mode, knob: Deflection) -> Self {
         let scale = layout.scale();
         let (center, half) = (layout.joystick_center(), layout.pad_half_size());
         let per_mm = (
@@ -143,6 +206,22 @@ impl Scene {
                 label: pad.labels[button],
             }
         });
+        // The character area is the pad without the line.
+        let (across, down) = (
+            pad.line.width_mm * per_mm.0 / 2.0,
+            pad.line.width_mm * per_mm.1 / 2.0,
+        );
+        let ((x, y), taken) = match pad.line.side {
+            Side::Left => ((across, 0.0), (across, 0.0)),
+            Side::Right => ((-across, 0.0), (across, 0.0)),
+            Side::Top => ((0.0, down), (0.0, down)),
+            Side::Bottom => ((0.0, -down), (0.0, down)),
+        };
+        let gauge = Gauge::new(
+            (center.0 + x, center.1 + y),
+            (half.0 - taken.0, half.1 - taken.1),
+            knob,
+        );
         Self {
             scale,
             top: layout.title_bar_height() as usize,
@@ -157,6 +236,7 @@ impl Scene {
             count: pad.line.buttons.min(MAX_BUTTONS),
             per_mm,
             grip: Grip::new(layout, mode),
+            gauge,
         }
     }
 
@@ -170,14 +250,11 @@ impl Scene {
         )
     }
 
-    fn pressed(&self, finger: &Finger) -> Option<&DrawnButton> {
-        match finger.job {
-            Job::Button(button) => self.buttons[..self.count].get(button),
-            Job::Character | Job::Ignored => None,
-        }
+    fn lit(&self, touches: &Touches<'_>) -> impl Iterator<Item = (&DrawnButton, Light)> {
+        self.buttons[..self.count].iter().zip(touches.buttons)
     }
 
-    fn pixel(&self, at: (f32, f32), fingers: &[Finger]) -> Pixel {
+    fn pixel(&self, at: (f32, f32), touches: &Touches<'_>) -> Pixel {
         let mut pixel = Pixel::default();
         let (dx, dy) = (at.0 - self.center.0, at.1 - self.center.1);
         let corner = PAD_CORNER * self.scale;
@@ -193,11 +270,11 @@ impl Scene {
         let border = shade(self.border, 1.0 - 0.25 * height);
         pixel.cover(mix(surface, border, in_border), body);
 
-        for (index, button) in self.buttons[..self.count].iter().enumerate() {
-            let pressed = on_the_pad(fingers).any(|finger| finger.job == Job::Button(index));
-            self.button(&mut pixel, at, button, pressed);
+        self.gauge.cover(&mut pixel, at, self.scale);
+        for (button, light) in self.lit(touches) {
+            self.button(&mut pixel, at, button, light);
         }
-        for finger in on_the_pad(fingers) {
+        for finger in on_the_pad(touches.fingers) {
             let (x, y) = self.dot(finger);
             let from_dot = length(at.0 - x, at.1 - y) - (DOT_RADIUS - 1.0) * self.scale;
             let color = if finger.job == Job::Ignored {
@@ -215,18 +292,30 @@ impl Scene {
         pixel
     }
 
-    fn button(&self, pixel: &mut Pixel, at: (f32, f32), button: &DrawnButton, pressed: bool) {
+    fn button(&self, pixel: &mut Pixel, at: (f32, f32), button: &DrawnButton, light: Light) {
         let (x, y) = (at.0 - button.center.0, at.1 - button.center.1);
         let (half_width, half_height) = button.half;
+        if x.abs() > half_width + 1.0 || y.abs() > half_height + 1.0 {
+            return;
+        }
         let corner = (BUTTON_CORNER * self.scale)
             .min(half_width)
             .min(half_height);
-        let inside = coverage(rounded_box(x, y, half_width, half_height, corner));
+        let from_edge = rounded_box(x, y, half_width, half_height, corner);
+        let inside = coverage(from_edge);
         if inside == 0.0 {
             return;
         }
-        let color = if pressed { RING_ACTIVE } else { BUTTON };
+        let color = if light == Light::Pressed {
+            RING_ACTIVE
+        } else {
+            BUTTON
+        };
         pixel.cover(shade(color, 1.0 - 0.12 * y / half_height.max(1.0)), inside);
+        if light == Light::Aimed {
+            let in_outline = 1.0 - coverage(from_edge + 2.0 * self.scale);
+            pixel.cover(RING_ACTIVE, in_outline * inside);
+        }
 
         // The label is drawn in a 24-unit square that fits the button.
         let unit = (half_width.min(half_height) / 12.0).max(0.01);
@@ -240,7 +329,7 @@ impl Scene {
         canvas: &mut Canvas<'_>,
         center: (f32, f32),
         half: (f32, f32),
-        fingers: &[Finger],
+        touches: &Touches<'_>,
     ) {
         let span = |center: f32, half: f32, low: usize, high: usize| -> Range<usize> {
             let from = ((center - half - 1.0).floor().max(0.0) as usize).max(low);
@@ -252,7 +341,7 @@ impl Scene {
             for x in columns.clone() {
                 if let Some(target) = canvas.pixels.get_mut(y * canvas.width + x) {
                     let at = (x as f32 + 0.5, y as f32 + 0.5);
-                    *target = self.pixel(at, fingers).pack();
+                    *target = self.pixel(at, touches).pack();
                 }
             }
         }

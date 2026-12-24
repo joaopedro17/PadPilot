@@ -1,7 +1,7 @@
 use padpilot_core::gamepad::GamepadState;
 use padpilot_core::overlay::layout::{Button, Layout, Rect, Region};
 use padpilot_core::overlay::model::{Command, HitKind, Mode, Overlay};
-use padpilot_core::overlay::paint::{Canvas, Painter, paint, paint_icon};
+use padpilot_core::overlay::paint::{Canvas, Painter, Touches, paint, paint_icon};
 use padpilot_core::stick::{Contact, Deflection, LiftBehavior, Point, StickSettings};
 
 // ---- layout ----
@@ -350,7 +350,7 @@ fn render(mode: Mode, knob: Deflection) -> Image {
         &layout,
         mode,
         knob,
-        &[],
+        &Touches::default(),
     );
     Image { layout, pixels }
 }
@@ -490,7 +490,7 @@ fn the_reused_painter_draws_exactly_what_a_fresh_paint_draws() {
                 &layout,
                 mode,
                 knob,
-                &[],
+                &Touches::default(),
             );
             painter.paint(
                 &mut Canvas {
@@ -500,7 +500,7 @@ fn the_reused_painter_draws_exactly_what_a_fresh_paint_draws() {
                 },
                 mode,
                 knob,
-                &[],
+                &Touches::default(),
             );
             assert!(reused == fresh, "scale {scale}, {mode:?}, {knob:?}");
         }

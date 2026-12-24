@@ -22,14 +22,14 @@ use std::mem::size_of;
 use std::ops::ControlFlow;
 use std::time::{Duration, Instant};
 
-use padpilot_core::action_rpg::GameType;
+use padpilot_core::action_rpg::{GameType, Press};
 use padpilot_core::config::Config;
 use padpilot_core::fingers::Fingers;
 use padpilot_core::gamepad::GamepadState;
-use padpilot_core::overlay::layout::{Layout, Region, Shape};
+use padpilot_core::overlay::layout::{Layout, Pad, Region, Shape};
 use padpilot_core::overlay::model::{Command, HitKind, Mode, Overlay};
 use padpilot_core::overlay::paint::Painter;
-use padpilot_core::stick::Contact;
+use padpilot_core::stick::{Contact, StickSettings};
 use padpilot_core::touchpad::PadSize;
 use padpilot_core::watchdog::{HEARTBEAT_EVERY, Message};
 use padpilot_core::window_state::WindowState;
@@ -106,6 +106,9 @@ const CAGE_EVERY: Duration = Duration::from_millis(100);
 /// window that never takes focus cannot capture the mouse, so it is polled.
 const RESIZE_TIMER: usize = 3;
 const RESIZE_EVERY_MS: u32 = 16;
+/// While a short tap on a button waits to be released.
+const RELEASE_TIMER: usize = 4;
+const RELEASE_EVERY_MS: u32 = 10;
 /// The window state is saved once it has stayed unchanged this long.
 const SAVE_AFTER: Duration = Duration::from_secs(1);
 /// One notch of a mouse wheel; touchpads scroll in smaller steps.
@@ -145,11 +148,14 @@ pub fn run(options: Options, config: Config) -> Result<(), Error> {
     let reader = touchpad::Reader::attach(window)?;
     let pad_size = reader.pad_size().unwrap_or(PadSize::TYPICAL);
     let layout = layout_for(&config, options, &saved, pad_size, scale);
+    let (stick, pad_buttons) = controls_for(&config, options, pad_size);
+    let mut model = Overlay::new(stick);
+    model.set_pad(pad_buttons);
     let mut state = State {
         window,
         ticked: Instant::now(),
         caged: Instant::now(),
-        model: Overlay::new(config.stick),
+        model,
         layout,
         surface: Surface::new(layout.width(), layout.height())?,
         painter: Painter::new(layout),
@@ -419,6 +425,25 @@ impl State {
         if self.model.mode() == Mode::Joystick && self.caged.elapsed() >= CAGE_EVERY {
             self.cage_tick();
         }
+        if self.model.release_pending() {
+            self.release_tick();
+        }
+    }
+
+    /// Releases the buttons of short taps once the game had time to notice.
+    fn release_tick(&mut self) {
+        if let Some(state) = self.model.tick(Instant::now()) {
+            trace!(target: "stick", ?state, "button released");
+            self.stale_since.get_or_insert_with(Instant::now);
+            if let Err(err) = self.pad.send(state) {
+                error!(target: "controller", "{err}");
+                self.leave_joystick_mode("the virtual controller failed");
+            }
+        }
+        if !self.model.release_pending() {
+            // SAFETY: a plain call; the timer may already be gone.
+            let _ = unsafe { KillTimer(Some(self.window), RELEASE_TIMER) };
+        }
     }
 
     /// Runs on the heartbeat timer.
@@ -440,7 +465,9 @@ impl State {
     /// New settings. When they change the window's shape or its buttons, a
     /// button being pressed may no longer be there, so joystick mode ends.
     fn apply(&mut self, config: &Config) {
-        self.model.set_settings(config.stick);
+        let (stick, pad) = controls_for(config, self.options, self.pad_size);
+        self.model.set_settings(stick);
+        self.model.set_pad(pad);
         self.saved.keep_size(&self.layout);
         let scale = self.layout.scale();
         let layout = layout_for(config, self.options, &self.saved, self.pad_size, scale);
@@ -652,16 +679,17 @@ impl State {
         let started = Instant::now();
         let mut latest = None;
         let mut last_contact = None;
-        let mut pad_changed = false;
         let (model, fingers) = (&mut self.model, &mut self.fingers);
         let shape = *self.layout.shape();
         let _ = self.reader.input(input, &mut |frame| {
             if let Shape::Pad(pad) = shape {
+                last_contact = frame.first.or(last_contact);
                 if model.mode() == Mode::Joystick {
                     fingers.frame(frame.contacts, |at| pad.line.area_at(at, frame.size));
-                    pad_changed = true;
+                    let state = model.fingers(fingers.all(), frame.size, Instant::now());
+                    trace!(target: "stick", fingers = ?fingers.all(), ?state, "update");
+                    latest = state.or(latest);
                 }
-                last_contact = frame.first.or(last_contact);
                 return ControlFlow::Continue(());
             }
             let Some(contact) = frame.first else {
@@ -678,8 +706,9 @@ impl State {
             read: started.elapsed(),
             ..Timing::default()
         };
-        if pad_changed {
-            self.stale_since.get_or_insert_with(Instant::now);
+        if self.model.release_pending() {
+            // SAFETY: a plain call on a window this thread owns.
+            unsafe { SetTimer(Some(self.window), RELEASE_TIMER, RELEASE_EVERY_MS, None) };
         }
         let Some(state) = latest else {
             return (last_contact, timing);
@@ -720,9 +749,9 @@ impl State {
         self.stale_since = None;
         self.painted = started;
         let (mode, knob) = (self.model.mode(), self.model.knob());
-        let fingers = self.fingers.all();
+        let touches = self.model.touches(self.fingers.all());
         self.painter
-            .paint(&mut self.surface.canvas(), mode, knob, fingers);
+            .paint(&mut self.surface.canvas(), mode, knob, &touches);
         let painted = Instant::now();
         if let Err(err) = self
             .surface
@@ -734,6 +763,25 @@ impl State {
     }
 }
 
+/// How the finger moves the stick, and for action RPGs, the pad.
+fn controls_for(
+    config: &Config,
+    options: Options,
+    pad_size: PadSize,
+) -> (StickSettings, Option<(Pad, Press)>) {
+    if is_action_rpg(config, options) {
+        let settings = &config.action_rpg;
+        let pad = settings.pad(pad_size);
+        (settings.stick, Some((pad, settings.press)))
+    } else {
+        (config.stick, None)
+    }
+}
+
+fn is_action_rpg(config: &Config, options: Options) -> bool {
+    options.show_pad || config.game_type == GameType::ActionRpg
+}
+
 fn layout_for(
     config: &Config,
     options: Options,
@@ -741,7 +789,7 @@ fn layout_for(
     pad_size: PadSize,
     scale: f32,
 ) -> Layout {
-    if options.show_pad || config.game_type == GameType::ActionRpg {
+    if is_action_rpg(config, options) {
         Layout::pad(config.action_rpg.pad(pad_size), saved.pad_width, scale)
     } else {
         Layout::new(saved.joystick_side, scale)
@@ -810,6 +858,7 @@ fn handle(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> Option<
         }
         WM_TIMER if wparam.0 == CAGE_TIMER => with_state(State::cage_tick).map(|()| 0),
         WM_TIMER if wparam.0 == HEARTBEAT_TIMER => with_state(State::tick).map(|()| 0),
+        WM_TIMER if wparam.0 == RELEASE_TIMER => with_state(State::release_tick).map(|()| 0),
         WM_TIMER if wparam.0 == RESIZE_TIMER => with_state(State::resize_tick).map(|()| 0),
         WM_MOVING => {
             // A window that is never activated does not follow the cursor

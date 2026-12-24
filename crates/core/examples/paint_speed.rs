@@ -8,7 +8,7 @@ use padpilot_core::action_rpg::PadSettings;
 use padpilot_core::fingers::{Finger, Job, Phase};
 use padpilot_core::overlay::layout::Layout;
 use padpilot_core::overlay::model::Mode;
-use padpilot_core::overlay::paint::{Canvas, Painter};
+use padpilot_core::overlay::paint::{Canvas, Light, Painter, Touches};
 use padpilot_core::stick::{Deflection, Point};
 use padpilot_core::touchpad::PadSize;
 
@@ -39,6 +39,11 @@ fn main() -> std::io::Result<()> {
             finger(0, Job::Character, 70.0 + x * 20.0, 37.0 + y * 20.0),
             finger(1, Job::Button(frame / 100 % 6), 8.0, 37.0),
         ];
+        let mut touches = Touches {
+            fingers: &fingers,
+            ..Touches::default()
+        };
+        touches.buttons[frame / 100 % 6] = Light::Pressed;
         let started = Instant::now();
         let mut canvas = Canvas {
             width,
@@ -49,7 +54,7 @@ fn main() -> std::io::Result<()> {
             &mut canvas,
             Mode::Joystick,
             Deflection::new(x * 0.8, y * 0.8),
-            &fingers,
+            &touches,
         );
         times.push(started.elapsed());
         if frame % 100 == 0 {

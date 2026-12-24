@@ -5,7 +5,7 @@ mod pad;
 
 use super::layout::{Button, Layout, Shape, length, rounded_box};
 use super::model::Mode;
-use crate::fingers::Finger;
+use crate::fingers::{Finger, MAX_BUTTONS};
 use crate::stick::Deflection;
 
 /// Pixels as `0xAARRGGBB`, color already multiplied by alpha, top row first.
@@ -13,6 +13,23 @@ pub struct Canvas<'a> {
     pub width: usize,
     pub height: usize,
     pub pixels: &'a mut [u32],
+}
+
+/// How a button of the pad is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Light {
+    #[default]
+    Off,
+    /// Under a finger, but not pressed yet.
+    Aimed,
+    Pressed,
+}
+
+/// What is going on on the pad.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Touches<'a> {
+    pub fingers: &'a [Finger],
+    pub buttons: [Light; MAX_BUTTONS],
 }
 
 type Rgb = [f32; 3];
@@ -62,16 +79,16 @@ fn fill(canvas: &mut Canvas<'_>, color: impl Fn(usize, (f32, f32)) -> Pixel) {
 }
 
 /// Draws every pixel from scratch. The reference for [`Painter`]. The
-/// joystick shows the knob, and the pad shows the fingers.
+/// joystick shows the knob; the pad also shows what the fingers touch.
 pub fn paint(
     canvas: &mut Canvas<'_>,
     layout: &Layout,
     mode: Mode,
     knob: Deflection,
-    fingers: &[Finger],
+    touches: &Touches<'_>,
 ) {
     if let Shape::Pad(shape) = layout.shape() {
-        return pad::paint(canvas, layout, shape, mode, fingers);
+        return pad::paint(canvas, layout, shape, mode, knob, touches);
     }
     let bar = TitleBar::new(layout, mode);
     let scene = Scene::new(layout, mode, knob);
@@ -108,10 +125,12 @@ impl Painter {
         canvas: &mut Canvas<'_>,
         mode: Mode,
         knob: Deflection,
-        fingers: &[Finger],
+        touches: &Touches<'_>,
     ) {
         if let Shape::Pad(shape) = self.layout.shape() {
-            return self.pad.paint(canvas, &self.layout, shape, mode, fingers);
+            return self
+                .pad
+                .paint(canvas, &self.layout, shape, mode, knob, touches);
         }
         let scene = Scene::new(&self.layout, mode, knob);
         let (width, height) = (canvas.width, canvas.height);

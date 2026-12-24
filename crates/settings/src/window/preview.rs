@@ -11,7 +11,7 @@ use padpilot_core::fingers::Area;
 use padpilot_core::gamepad::PadButton;
 use padpilot_core::overlay::layout::Layout;
 use padpilot_core::overlay::model::Mode;
-use padpilot_core::overlay::paint::{Canvas, paint};
+use padpilot_core::overlay::paint::{Canvas, Touches, paint};
 use padpilot_core::stick::{Deflection, Point};
 use padpilot_core::touchpad::PadSize;
 
@@ -139,7 +139,7 @@ fn render(layout: &Layout) -> ColorImage {
         layout,
         Mode::Joystick,
         Deflection::NEUTRAL,
-        &[],
+        &Touches::default(),
     );
     let colors = pixels
         .iter()

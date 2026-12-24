@@ -5,7 +5,7 @@ use serde::Deserialize;
 use crate::fingers::{ButtonLine, MAX_BUTTONS, Side};
 use crate::gamepad::PadButton;
 use crate::overlay::layout::Pad;
-use crate::stick::LiftBehavior;
+use crate::stick::StickSettings;
 use crate::touchpad::PadSize;
 
 pub const BUTTONS: std::ops::RangeInclusive<usize> = 3..=MAX_BUTTONS;
@@ -59,8 +59,8 @@ pub struct PadSettings {
     pub line_width_mm: f32,
     pub bigger_attack: bool,
     pub press: Press,
-    /// What the character does when the finger that runs it lifts.
-    pub lift_behavior: LiftBehavior,
+    /// How the finger runs the character, apart from the racing stick.
+    pub stick: StickSettings,
     /// For a full line. Fewer buttons show the ones in the middle, so the
     /// rest are kept for later.
     pub actions: [PadButton; MAX_BUTTONS],
@@ -74,7 +74,7 @@ impl Default for PadSettings {
             line_width_mm: 16.0,
             bigger_attack: false,
             press: Press::Tap,
-            lift_behavior: LiftBehavior::ReturnToCenter,
+            stick: StickSettings::default(),
             actions: PadButton::DEFAULT_LINE,
         }
     }

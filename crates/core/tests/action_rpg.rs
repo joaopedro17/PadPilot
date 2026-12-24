@@ -2,7 +2,7 @@ use padpilot_core::action_rpg::{GameType, PadSettings, Press};
 use padpilot_core::config::{Config, TEMPLATE};
 use padpilot_core::fingers::{Area, Side};
 use padpilot_core::gamepad::PadButton;
-use padpilot_core::stick::{LiftBehavior, Point};
+use padpilot_core::stick::{LiftBehavior, Point, StickSettings};
 use padpilot_core::touchpad::PadSize;
 
 const SIZE: PadSize = PadSize {
@@ -29,7 +29,10 @@ fn changed() -> Config {
             line_width_mm: 22.5,
             bigger_attack: true,
             press: Press::SlideAndLift,
-            lift_behavior: LiftBehavior::HoldPosition,
+            stick: StickSettings::new(LiftBehavior::HoldPosition, 4.5, 0.12)
+                .unwrap()
+                .with_acceleration(0.35)
+                .unwrap(),
             actions: [
                 PadButton::Lb,
                 PadButton::Lt,
@@ -58,7 +61,7 @@ fn the_defaults_are_six_equal_buttons_on_the_left() {
     assert_eq!(settings.line_width_mm, 16.0);
     assert!(!settings.bigger_attack);
     assert_eq!(settings.press, Press::Tap);
-    assert_eq!(settings.lift_behavior, LiftBehavior::ReturnToCenter);
+    assert_eq!(settings.stick, StickSettings::default());
 }
 
 #[test]
@@ -94,6 +97,10 @@ fn impossible_values_are_rejected_by_name() {
         ("line_width_mm", "31"),
         ("line_width_mm", "nan"),
         ("side", "\"middle\""),
+        ("full_travel_mm", "0"),
+        ("dead_zone", "1"),
+        ("acceleration", "1.5"),
+        ("acceleration", "-1"),
         ("press", "\"shake\""),
         ("actions", "[\"a\"]"),
         ("actions", "[\"a\", \"b\", \"x\", \"y\", \"rb\", \"jump\"]"),

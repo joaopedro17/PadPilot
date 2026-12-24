@@ -195,3 +195,73 @@ fn settings_report_what_they_were_made_with() {
     assert_eq!(settings.full_travel(), 12.5);
     assert_eq!(settings.dead_zone(), 0.1);
 }
+
+fn accelerated(travel: f32, acceleration: f32) -> Stick {
+    let settings = StickSettings::new(LiftBehavior::ReturnToCenter, travel, 0.0).unwrap();
+    Stick::new(settings.with_acceleration(acceleration).unwrap())
+}
+
+/// How hard the stick is pushed after sliding `mm` to the right in `steps`.
+fn push_after(stick: &mut Stick, mm: f32, steps: usize) -> f32 {
+    for step in 0..=steps {
+        let x = 50.0 + mm * step as f32 / steps as f32;
+        stick.apply(Contact::Touching(Point { x, y: 20.0 }));
+    }
+    stick.output().x()
+}
+
+#[test]
+fn acceleration_makes_each_millimeter_count_more_the_further_the_finger_slides() {
+    // 2 mm at full acceleration count as 2 + 2 * 2 / 2 = 4 mm.
+    assert!((push_after(&mut accelerated(10.0, 1.0), 2.0, 1) - 0.4).abs() < 1e-4);
+    // Half of it: 2 + 0.5 * 2 = 3 mm.
+    assert!((push_after(&mut accelerated(10.0, 0.5), 2.0, 1) - 0.3).abs() < 1e-4);
+    assert_eq!(push_after(&mut accelerated(10.0, 1.0), 3.6, 1), 1.0);
+}
+
+#[test]
+fn no_acceleration_is_exactly_the_plain_stick() {
+    let mut plain = accelerated(10.0, 0.0);
+    assert!((push_after(&mut plain, 2.0, 7) - 0.2).abs() < 1e-5);
+    assert_eq!(StickSettings::default().acceleration(), 0.0);
+}
+
+#[test]
+fn acceleration_does_not_depend_on_how_often_the_touchpad_reports() {
+    let few = push_after(&mut accelerated(10.0, 1.0), 3.0, 1);
+    let many = push_after(&mut accelerated(10.0, 1.0), 3.0, 60);
+    assert!((few - many).abs() < 1e-3, "{few} {many}");
+    let few = push_after(&mut accelerated(7.0, 0.4), 3.0, 1);
+    let many = push_after(&mut accelerated(7.0, 0.4), 3.0, 60);
+    assert!((few - many).abs() < 1e-3, "{few} {many}");
+}
+
+#[test]
+fn an_accelerated_stick_turns_back_at_once_from_the_edge() {
+    let mut s = accelerated(10.0, 1.0);
+    push_after(&mut s, 40.0, 10);
+    assert_eq!(s.output().x(), 1.0);
+    s.apply(Contact::Touching(Point { x: 89.0, y: 20.0 }));
+    assert!(s.output().x() < 0.7);
+    // About as far back as it took to get there, and it is centered.
+    s.apply(Contact::Touching(Point { x: 86.417, y: 20.0 }));
+    assert!(s.output().x().abs() < 0.01, "{}", s.output().x());
+}
+
+#[test]
+fn acceleration_keeps_the_direction() {
+    let mut s = accelerated(10.0, 1.0);
+    s.apply(Contact::Touching(Point { x: 50.0, y: 50.0 }));
+    s.apply(Contact::Touching(Point { x: 51.0, y: 48.0 }));
+    assert!((s.output().y() / s.output().x() - 2.0).abs() < 1e-3);
+}
+
+#[test]
+fn acceleration_goes_from_none_to_full() {
+    for bad in [-0.1, 1.1, f32::NAN] {
+        assert_eq!(
+            StickSettings::default().with_acceleration(bad),
+            Err(SettingsError::Acceleration)
+        );
+    }
+}

@@ -6,6 +6,7 @@ pub mod config;
 pub mod fingers;
 pub mod gamepad;
 pub mod overlay;
+mod presses;
 pub mod stall;
 pub mod stick;
 pub mod touchpad;

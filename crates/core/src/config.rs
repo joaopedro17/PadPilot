@@ -36,6 +36,12 @@ press = \"tap\"
 # When the running finger lifts: \"return_to_center\" stops the character,
 # \"hold_position\" keeps it running.
 lift_behavior = \"return_to_center\"
+# As in [stick], but only for action RPGs.
+full_travel_mm = 10
+dead_zone = 0.05
+# From 0 (off) to 1: the further the finger slides, the more each millimetre
+# counts, so a short slide is enough to run at full speed.
+acceleration = 0
 # What each button does, from the top or from the left: \"a\", \"b\", \"x\", \"y\",
 # \"lb\", \"rb\", \"lt\", \"rt\", \"life\" (left on the D-pad), \"dpad_right\",
 # \"dpad_up\" or \"dpad_down\". Fewer buttons use the ones in the middle.
@@ -124,7 +130,10 @@ impl Config {
         section["line_width_mm"] = value(rounded(pad.line_width_mm, 1));
         section["bigger_attack"] = value(pad.bigger_attack);
         section["press"] = value(pad.press.name());
-        section["lift_behavior"] = value(lift_name(pad.lift_behavior));
+        section["lift_behavior"] = value(lift_name(pad.stick.lift_behavior()));
+        section["full_travel_mm"] = value(rounded(pad.stick.full_travel(), 1));
+        section["dead_zone"] = value(rounded(pad.stick.dead_zone(), 2));
+        section["acceleration"] = value(rounded(pad.stick.acceleration(), 2));
         section["actions"] = value(Array::from_iter(pad.actions.map(PadButton::name)));
         let stick = &self.stick;
         document["stick"]["full_travel_mm"] = value(rounded(stick.full_travel(), 1));
@@ -141,17 +150,7 @@ impl Config {
             file.stick.full_travel_mm,
             file.stick.dead_zone,
         )
-        .map_err(|err| {
-            ConfigError(
-                match err {
-                    SettingsError::FullTravel => "[stick] full_travel_mm must be a number above 0",
-                    SettingsError::DeadZone => {
-                        "[stick] dead_zone must be from 0 up to (not including) 1"
-                    }
-                }
-                .to_owned(),
-            )
-        })?;
+        .map_err(|err| stick_error("stick", err))?;
         Ok(Self {
             game_type: file.game.kind,
             action_rpg: file.action_rpg.check()?,
@@ -159,6 +158,15 @@ impl Config {
             log_level: file.log.level,
         })
     }
+}
+
+fn stick_error(section: &str, err: SettingsError) -> ConfigError {
+    let problem = match err {
+        SettingsError::FullTravel => "full_travel_mm must be a number above 0",
+        SettingsError::DeadZone => "dead_zone must be from 0 up to (not including) 1",
+        SettingsError::Acceleration => "acceleration must be from 0 to 1",
+    };
+    ConfigError(format!("[{section}] {problem}"))
 }
 
 /// As the file spells them.
@@ -205,6 +213,9 @@ struct ActionRpgSection {
     bigger_attack: bool,
     press: Press,
     lift_behavior: Lift,
+    full_travel_mm: f32,
+    dead_zone: f32,
+    acceleration: f32,
     actions: [PadButton; MAX_BUTTONS],
 }
 
@@ -218,6 +229,9 @@ impl Default for ActionRpgSection {
             bigger_attack: defaults.bigger_attack,
             press: defaults.press,
             lift_behavior: Lift::ReturnToCenter,
+            full_travel_mm: DEFAULT_FULL_TRAVEL,
+            dead_zone: DEFAULT_DEAD_ZONE,
+            acceleration: 0.0,
             actions: defaults.actions,
         }
     }
@@ -243,7 +257,13 @@ impl ActionRpgSection {
             line_width_mm: self.line_width_mm,
             bigger_attack: self.bigger_attack,
             press: self.press,
-            lift_behavior: self.lift_behavior.into(),
+            stick: StickSettings::new(
+                self.lift_behavior.into(),
+                self.full_travel_mm,
+                self.dead_zone,
+            )
+            .and_then(|stick| stick.with_acceleration(self.acceleration))
+            .map_err(|err| stick_error("action_rpg", err))?,
             actions: self.actions,
         })
     }

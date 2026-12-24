@@ -4,7 +4,7 @@ use padpilot_core::fingers::{Area, ButtonLine, Finger, Job, Phase, Side};
 use padpilot_core::gamepad::PadButton;
 use padpilot_core::overlay::layout::{Layout, Pad, Region};
 use padpilot_core::overlay::model::Mode;
-use padpilot_core::overlay::paint::{Canvas, Painter, paint};
+use padpilot_core::overlay::paint::{Canvas, Light, Painter, Touches, paint};
 use padpilot_core::stick::{Deflection, Point};
 use padpilot_core::touchpad::PadSize;
 
@@ -210,7 +210,27 @@ impl Image {
     }
 }
 
+/// The fingers, with the buttons they are on pressed.
+fn touches(fingers: &[Finger]) -> Touches<'_> {
+    let mut touches = Touches {
+        fingers,
+        ..Touches::default()
+    };
+    for finger in fingers {
+        if let Job::Button(button) = finger.job
+            && finger.phase != Phase::Lifted
+        {
+            touches.buttons[button] = Light::Pressed;
+        }
+    }
+    touches
+}
+
 fn render(layout: &Layout, mode: Mode, fingers: &[Finger]) -> Image {
+    render_running(layout, mode, Deflection::NEUTRAL, &touches(fingers))
+}
+
+fn render_running(layout: &Layout, mode: Mode, knob: Deflection, touches: &Touches) -> Image {
     let (width, height) = (layout.width() as usize, layout.height() as usize);
     let mut pixels = vec![0xDEADBEEF; width * height];
     let mut canvas = Canvas {
@@ -218,7 +238,7 @@ fn render(layout: &Layout, mode: Mode, fingers: &[Finger]) -> Image {
         height,
         pixels: &mut pixels,
     };
-    paint(&mut canvas, layout, mode, Deflection::NEUTRAL, fingers);
+    paint(&mut canvas, layout, mode, knob, touches);
     Image { width, pixels }
 }
 
@@ -255,6 +275,39 @@ fn only_the_pressed_button_lights_up() {
     }
     let lifted = finger(Job::Button(2), Phase::Lifted, 60.0, 40.0);
     assert!(render(&l, Mode::Joystick, &[lifted]).pixels == render(&l, Mode::Joystick, &[]).pixels);
+}
+
+#[test]
+fn a_button_about_to_be_pressed_is_only_outlined() {
+    let l = layout(Side::Left);
+    let mut aimed = Touches::default();
+    aimed.buttons[2] = Light::Aimed;
+    let image = render_running(&l, Mode::Joystick, Deflection::NEUTRAL, &aimed);
+    let (x, y) = on_button(2);
+    assert!(!image.is_blue(x, y));
+    // Its left edge: 2 of margin, 4 of border and 1.5 of gap.
+    assert!(image.is_blue(8, y + 8));
+    assert!(!render(&l, Mode::Joystick, &[]).is_blue(8, y + 8));
+}
+
+#[test]
+fn the_pad_shows_where_the_character_runs_and_how_hard() {
+    let l = layout(Side::Left);
+    let run = |x, y| {
+        let knob = Deflection::new(x, y);
+        render_running(&l, Mode::Joystick, knob, &Touches::default())
+    };
+    // The middle of the character area: 16 of 120 mm go to the line.
+    let (x, y) = (203, 144);
+    let still = run(0.0, 0.0);
+    assert!(!still.is_blue(x + 20, y));
+    let right = run(0.5, 0.0);
+    assert!(right.is_blue(x + 20, y) && !right.is_blue(x - 20, y));
+    assert!(!right.is_blue(x + 50, y));
+    assert!(run(1.0, 0.0).is_blue(x + 50, y));
+    // Up on the stick is up on the screen.
+    let up = run(0.0, 0.5);
+    assert!(up.is_blue(x, y - 20) && !up.is_blue(x, y + 20));
 }
 
 #[test]
@@ -357,8 +410,11 @@ fn the_reused_painter_draws_exactly_what_a_fresh_paint_draws() {
                     height,
                     pixels: &mut reused,
                 };
-                painter.paint(&mut canvas, *mode, Deflection::NEUTRAL, fingers);
-                let fresh = render(&l, *mode, fingers).pixels;
+                let knob = Deflection::new(fingers.len() as f32 * 0.5, -0.4 * scale);
+                let mut touches = touches(fingers);
+                touches.buttons[4] = Light::Aimed;
+                painter.paint(&mut canvas, *mode, knob, &touches);
+                let fresh = render_running(&l, *mode, knob, &touches).pixels;
                 assert!(reused == fresh, "{side:?} {scale} {mode:?} {fingers:?}");
             }
         }

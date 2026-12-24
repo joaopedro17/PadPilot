@@ -9,7 +9,7 @@ use padpilot_core::action_rpg::PadSettings;
 use padpilot_core::fingers::{Finger, Job, Phase, Side};
 use padpilot_core::overlay::layout::{DEFAULT_JOYSTICK_SIDE, DEFAULT_PAD_WIDTH, Layout, Shape};
 use padpilot_core::overlay::model::Mode;
-use padpilot_core::overlay::paint::{Canvas, paint};
+use padpilot_core::overlay::paint::{Canvas, Light, Touches, paint};
 use padpilot_core::stick::{Deflection, Point};
 use padpilot_core::touchpad::PadSize;
 
@@ -74,7 +74,15 @@ fn write_row(out: &mut impl Write, layout: &Layout) -> std::io::Result<()> {
             height,
             pixels: &mut pixels,
         };
-        paint(&mut canvas, layout, mode, knob, fingers);
+        let mut touches = Touches {
+            fingers,
+            ..Touches::default()
+        };
+        if !fingers.is_empty() {
+            touches.buttons[2] = Light::Pressed;
+            touches.buttons[4] = Light::Aimed;
+        }
+        paint(&mut canvas, layout, mode, knob, &touches);
         pixels
     });
     for y in 0..height {
