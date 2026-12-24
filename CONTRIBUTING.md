@@ -27,15 +27,19 @@ how long it waited and how long each step took.
 ```
 crates/
   core/       all the logic, with no Windows code: tested on any system
-    src/stick.rs         finger movement → stick position (sensitivity, dead zone, lift)
-    src/gamepad.rs       stick position → controller (steering, throttle, brake)
+    src/stick.rs         finger movement → stick position (sensitivity, acceleration, lift)
+    src/fingers.rs       every finger and its job: the character, a button, or none
+    src/presses.rs       fingers on the line → presses (tap, double tap, slide and lift)
+    src/taps.rs          which right-clicks come from playing and are ignored
+    src/action_rpg.rs    the settings of the Action RPG game type
+    src/gamepad.rs       stick and buttons → controller, for each game type
     src/touchpad.rs      decoding Precision Touchpad reports
     src/overlay/         window layout, behaviour per mode, and drawing
     src/config.rs        config.toml: reading, and writing while keeping comments
     src/window_state.rs  window.toml: place, size, opacity
     src/watchdog.rs      what the watchdog does about what it hears
     examples/            preview.rs (renders the window), icon.rs (makes assets/)
-  app/        padpilot.exe: Raw Input, ViGEmBus, the joystick window
+  app/        padpilot.exe: Raw Input, ViGEmBus, the on-screen window
   watchdog/   padpilot-watchdog.exe
   settings/   padpilot-settings.exe (egui)
   logging/    log files and where PadPilot keeps its files
@@ -103,6 +107,7 @@ launcher for each piece:
 | `Test touchpad.cmd` | Touchpad input: logs every touch, move and lift. |
 | `Test drive.cmd` | Touchpad to controller, without the window. |
 | `Test overlay.cmd` | The joystick, with joystick mode ending after 10 s. |
+| `Test pad.cmd` | The Action RPG window, whatever the settings say, with joystick mode ending after 2 minutes. |
 | `Test freeze.cmd` | The watchdog: PadPilot freezes on purpose after 10 s in joystick mode. |
 | `Record telemetry.cmd` | Normal use, recording input timing to a CSV file. |
 | `PadPilot.cmd` | Normal use. |
@@ -114,7 +119,7 @@ Say in your pull request what you tested this way, and with which game.
 ### Safety
 
 The person using PadPilot may have no other way to control the computer. A cursor that
-stays locked, or a throttle that stays pressed, is the worst thing that can happen, so a
+stays locked, or a throttle or button that stays pressed, is the worst thing that can happen, so a
 change must never weaken these:
 
 - In Racing, right-click always leaves joystick mode.
@@ -130,14 +135,15 @@ change must never weaken these:
 - Nothing in joystick mode can close, move or resize the window.
 
 If your change touches joystick mode, the cursor lock, the controller or the watchdog,
-run `Test freeze.cmd` and confirm the car stops and the cursor is free.
+run `Test freeze.cmd` and confirm the car or character stops and the cursor is free.
 
 ### Accessibility
 
 - Everything works with a touchpad alone: no keyboard shortcuts as the only way to do
   something, and no text fields that would need the on-screen keyboard.
 - Click targets are large (about 40 px at 100% scaling, the settings window's buttons).
-- The joystick window never takes focus from the game.
+- The on-screen window never takes focus from the game.
+- No setting assumes how far or how well someone can reach; choices are shown as pictures.
 - Respect Windows display scaling: sizes in `core` are given at 100% and scaled.
 
 ### Code
