@@ -17,12 +17,13 @@ const SIDES: [Side; 4] = [Side::Left, Side::Right, Side::Top, Side::Bottom];
 fn pad(side: Side) -> Pad {
     Pad {
         size: SIZE,
-        line: ButtonLine {
+        places: ButtonLine {
             side,
             buttons: 6,
             width_mm: 16.0,
             bigger: None,
-        },
+        }
+        .places(SIZE),
         labels: PadButton::DEFAULT_LINE,
     }
 }
@@ -144,9 +145,9 @@ fn the_cursor_lock_covers_most_of_the_pad_and_nothing_else() {
 #[test]
 fn every_button_is_where_its_finger_area_is() {
     for side in SIDES {
-        let line = pad(side).line;
-        for button in 0..line.buttons {
-            let rect = line.button_rect(button, SIZE);
+        let line = pad(side).places;
+        for button in 0..line.count() {
+            let rect = line.rect(button).unwrap();
             let (left, top) = (rect.left + 0.01, rect.top + 0.01);
             let (right, bottom) = (rect.right - 0.01, rect.bottom - 0.01);
             for (x, y) in [(left, top), (right, top), (left, bottom), (right, bottom)] {
@@ -163,7 +164,7 @@ fn every_button_is_where_its_finger_area_is() {
 #[test]
 fn a_button_covers_its_share_of_the_line() {
     let rect = |side: Side, button| {
-        let r = pad(side).line.button_rect(button, SIZE);
+        let r = pad(side).places.rect(button).unwrap();
         [r.left, r.top, r.right, r.bottom]
     };
     assert_eq!(rect(Side::Left, 1), [0.0, 12.5, 16.0, 25.0]);

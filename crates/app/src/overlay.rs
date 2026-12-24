@@ -505,7 +505,7 @@ impl State {
         let (Shape::Pad(pad), size) = (*self.layout.shape(), self.pad_size) else {
             return;
         };
-        self.fingers.frame(&[], |at| pad.line.area_at(at, size));
+        self.fingers.frame(&[], |at| pad.places.area_at(at, size));
         let now = Instant::now();
         if let Some(state) = self.model.fingers(self.fingers.all(), size, now) {
             self.stale_since.get_or_insert_with(Instant::now);
@@ -759,7 +759,7 @@ impl State {
                 *reported = Instant::now();
                 last_contact = frame.first.or(last_contact);
                 if model.mode() == Mode::Joystick {
-                    fingers.frame(frame.contacts, |at| pad.line.area_at(at, frame.size));
+                    fingers.frame(frame.contacts, |at| pad.places.area_at(at, frame.size));
                     let state = model.fingers(fingers.all(), frame.size, Instant::now());
                     trace!(target: "stick", fingers = ?fingers.all(), ?state, "update");
                     moved |= fingers.changed();

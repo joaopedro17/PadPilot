@@ -54,7 +54,7 @@ impl Game {
                 position: Point { x, y },
             })
             .collect();
-        let line = PadSettings::default().pad(SIZE).line;
+        let line = PadSettings::default().pad(SIZE).places;
         self.fingers.frame(&contacts, |at| line.area_at(at, SIZE));
         let now = self.start + Duration::from_millis(ms);
         self.overlay

@@ -1,6 +1,7 @@
-use padpilot_core::action_rpg::{GameType, PadSettings, Press};
+use padpilot_core::action_rpg::{GameType, PadSettings, Placement, Press};
 use padpilot_core::config::{Config, TEMPLATE};
-use padpilot_core::fingers::{Area, Side};
+use padpilot_core::fingers::{Area, PadRect, Side};
+use padpilot_core::free_buttons::{FreeButton, FreeButtons};
 use padpilot_core::gamepad::PadButton;
 use padpilot_core::stick::{LiftBehavior, Point, StickSettings};
 use padpilot_core::touchpad::PadSize;
@@ -16,14 +17,38 @@ fn labels(buttons: usize) -> Vec<PadButton> {
         ..PadSettings::default()
     };
     let pad = settings.pad(SIZE);
-    assert_eq!(pad.line.buttons, buttons);
+    assert_eq!(pad.places.count(), buttons);
     pad.labels[..buttons].to_vec()
+}
+
+fn button(action: PadButton, left: f32, top: f32, width: f32, height: f32) -> FreeButton {
+    let place = PadRect {
+        left,
+        top,
+        right: left + width,
+        bottom: top + height,
+    };
+    FreeButton {
+        action,
+        place: place.rounded(),
+    }
+}
+
+fn free() -> FreeButtons {
+    FreeButtons::new(&[
+        button(PadButton::A, 0.0, 0.0, 20.3, 10.0),
+        button(PadButton::Life, 100.1, 45.7, 14.0, 14.0),
+        button(PadButton::Rt, 20.3, 0.0, 8.0, 30.0),
+    ])
+    .unwrap()
 }
 
 fn changed() -> Config {
     Config {
         game_type: GameType::ActionRpg,
         action_rpg: PadSettings {
+            placement: Placement::Free,
+            free: Some(free()),
             side: Side::Bottom,
             buttons: 4,
             line_width_mm: 22.5,
@@ -97,6 +122,8 @@ fn impossible_values_are_rejected_by_name() {
         ("line_width_mm", "31"),
         ("line_width_mm", "nan"),
         ("side", "\"middle\""),
+        ("placement", "\"circle\""),
+        ("free", "[]"),
         ("full_travel_mm", "0"),
         ("dead_zone", "1"),
         ("acceleration", "1.5"),
@@ -129,22 +156,22 @@ fn assigning_changes_the_button_that_is_shown() {
         buttons: 3,
         ..PadSettings::default()
     };
-    settings.assign(2, PadButton::Lt);
+    settings.assign(2, PadButton::Lt, SIZE);
     let pad = settings.pad(SIZE);
     assert_eq!(pad.labels[..3], [PadButton::A, PadButton::B, PadButton::Lt]);
-    settings.assign(9, PadButton::Rt);
+    settings.assign(9, PadButton::Rt, SIZE);
     assert_eq!(settings.pad(SIZE), pad);
-    settings.assign(0, PadButton::Lb);
+    settings.assign(0, PadButton::Lb, SIZE);
     assert_eq!(settings.pad(SIZE).labels[0], PadButton::Lb);
 }
 
 #[test]
 fn assigning_an_action_already_on_the_line_swaps_the_two() {
     let mut settings = PadSettings::default();
-    settings.assign(0, PadButton::A);
+    settings.assign(0, PadButton::A, SIZE);
     use PadButton::*;
     assert_eq!(settings.actions, [A, X, Rb, B, Life, Y]);
-    settings.assign(0, PadButton::A);
+    settings.assign(0, PadButton::A, SIZE);
     assert_eq!(settings.actions, [A, X, Rb, B, Life, Y]);
 }
 
@@ -156,7 +183,7 @@ fn the_bigger_attack_button_takes_more_of_the_line() {
     };
     let length = |settings: &PadSettings, button| {
         let pad = settings.pad(SIZE);
-        let rect = pad.line.button_rect(button, SIZE);
+        let rect = pad.places.rect(button).unwrap();
         rect.bottom - rect.top
     };
     // A is third. It counts as 1.6 of the others: 60 mm / 6.6.
@@ -167,9 +194,9 @@ fn the_bigger_attack_button_takes_more_of_the_line() {
     let total: f32 = (0..6).map(|button| length(&settings, button)).sum();
     assert!((total - 60.0).abs() < 1e-3);
 
-    let line = settings.pad(SIZE).line;
+    let line = settings.pad(SIZE).places;
     for button in 0..6 {
-        let rect = line.button_rect(button, SIZE);
+        let rect = line.rect(button).unwrap();
         for y in [rect.top + 0.01, rect.bottom - 0.01] {
             let area = line.area_at(Point { x: 5.0, y }, SIZE);
             assert_eq!(area, Area::Button(button), "{y}");
@@ -177,8 +204,8 @@ fn the_bigger_attack_button_takes_more_of_the_line() {
     }
 
     // It follows the attack, and does nothing when no button attacks.
-    settings.assign(0, PadButton::A);
+    settings.assign(0, PadButton::A, SIZE);
     assert!(length(&settings, 0) > 14.0);
-    settings.assign(0, PadButton::Lt);
+    settings.assign(0, PadButton::Lt, SIZE);
     assert!((length(&settings, 0) - 10.0).abs() < 1e-3);
 }

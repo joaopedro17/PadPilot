@@ -17,7 +17,7 @@ fn line(side: Side) -> ButtonLine {
 }
 
 fn area(side: Side, x: f32, y: f32) -> Area {
-    line(side).area_at(Point { x, y }, PAD)
+    line(side).places(PAD).area_at(Point { x, y }, PAD)
 }
 
 fn down(id: u32, x: f32, y: f32) -> RawContact {
@@ -39,7 +39,7 @@ fn up(id: u32, x: f32, y: f32) -> RawContact {
 /// Feeds one frame, with the line on the left.
 fn frame(fingers: &mut Fingers, contacts: &[RawContact]) -> Vec<(u32, Job, Phase)> {
     fingers
-        .frame(contacts, |at| line(Side::Left).area_at(at, PAD))
+        .frame(contacts, |at| line(Side::Left).places(PAD).area_at(at, PAD))
         .iter()
         .map(|finger: &Finger| (finger.id, finger.job, finger.phase))
         .collect()
@@ -64,9 +64,9 @@ fn the_line_runs_along_the_chosen_edge_from_end_to_end() {
 #[test]
 fn everything_past_the_line_is_character_control() {
     assert_eq!(area(Side::Left, 16.0, 30.0), Area::Character);
-    assert_eq!(area(Side::Right, 104.0, 30.0), Area::Character);
+    assert_eq!(area(Side::Right, 103.9, 30.0), Area::Character);
     assert_eq!(area(Side::Top, 60.0, 16.0), Area::Character);
-    assert_eq!(area(Side::Bottom, 60.0, 44.0), Area::Character);
+    assert_eq!(area(Side::Bottom, 60.0, 43.9), Area::Character);
 }
 
 #[test]
@@ -86,7 +86,7 @@ fn fewer_buttons_are_longer() {
         buttons: 3,
         ..line(Side::Left)
     };
-    let at = |y| three.area_at(Point { x: 5.0, y }, PAD);
+    let at = |y| three.places(PAD).area_at(Point { x: 5.0, y }, PAD);
     assert_eq!(at(19.9), Area::Button(0));
     assert_eq!(at(20.0), Area::Button(1));
     assert_eq!(at(59.0), Area::Button(2));

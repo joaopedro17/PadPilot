@@ -51,7 +51,7 @@ pub enum Area {
 }
 
 /// A part of the touchpad, in millimeters.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct PadRect {
     pub left: f32,
     pub top: f32,
@@ -59,9 +59,133 @@ pub struct PadRect {
     pub bottom: f32,
 }
 
+impl PadRect {
+    pub fn width(&self) -> f32 {
+        self.right - self.left
+    }
+
+    pub fn height(&self) -> f32 {
+        self.bottom - self.top
+    }
+
+    /// Sharing an edge is not overlapping.
+    pub fn overlaps(&self, other: &Self) -> bool {
+        self.left < other.right
+            && other.left < self.right
+            && self.top < other.bottom
+            && other.top < self.bottom
+    }
+
+    /// To a tenth of a millimeter, as the settings file keeps it.
+    pub fn rounded(self) -> Self {
+        let round = |mm: f32| (mm * 10.0).round() / 10.0;
+        Self {
+            left: round(self.left),
+            top: round(self.top),
+            right: round(self.right),
+            bottom: round(self.bottom),
+        }
+    }
+}
+
+/// Where the buttons are on a touchpad, whether in a line or not.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Places {
+    size: PadSize,
+    count: usize,
+    rects: [PadRect; MAX_BUTTONS],
+    room: PadRect,
+}
+
+impl Places {
+    /// Only the first [`MAX_BUTTONS`] count.
+    pub fn new(buttons: &[PadRect], size: PadSize) -> Self {
+        let count = buttons.len().min(MAX_BUTTONS);
+        let mut rects = [PadRect::default(); MAX_BUTTONS];
+        rects[..count].copy_from_slice(&buttons[..count]);
+        // Wide in both directions first, then large.
+        let better = |a: &PadRect, b: &PadRect| {
+            let sides = |r: &PadRect| (r.width().min(r.height()), r.width() * r.height());
+            let ((side_a, area_a), (side_b, area_b)) = (sides(a), sides(b));
+            side_a.total_cmp(&side_b).then(area_a.total_cmp(&area_b))
+        };
+        let room = empty_rects(&rects[..count], size)
+            .max_by(better)
+            .unwrap_or_default();
+        Self {
+            size,
+            count,
+            rects,
+            room,
+        }
+    }
+
+    pub fn count(&self) -> usize {
+        self.count
+    }
+
+    pub fn rect(&self, button: usize) -> Option<PadRect> {
+        self.rects[..self.count].get(button).copied()
+    }
+
+    /// The largest part without buttons.
+    pub fn room(&self) -> PadRect {
+        self.room
+    }
+
+    /// Whether some part this large has no buttons.
+    pub fn has_room(&self, width: f32, height: f32) -> bool {
+        empty_rects(&self.rects[..self.count], self.size)
+            .any(|rect| rect.width() >= width && rect.height() >= height)
+    }
+
+    /// What is under a point of a touchpad of this size. The places stretch
+    /// when it is not the one they were made for.
+    pub fn area_at(&self, at: Point, pad: PadSize) -> Area {
+        // A point past the edge is on it.
+        let on = |at: f32, from: f32, to: f32| (at * to / from).clamp(0.0, to - 0.001);
+        let x = on(at.x, pad.width_mm, self.size.width_mm);
+        let y = on(at.y, pad.height_mm, self.size.height_mm);
+        self.rects[..self.count]
+            .iter()
+            .position(|r| x >= r.left && x < r.right && y >= r.top && y < r.bottom)
+            .map_or(Area::Character, Area::Button)
+    }
+}
+
+/// The parts without buttons that cannot grow in any direction, and some
+/// smaller ones: each side lies on a button or on the touchpad's edge.
+fn empty_rects(buttons: &[PadRect], size: PadSize) -> impl Iterator<Item = PadRect> {
+    let ends = move |edge: f32, of: fn(&PadRect) -> f32| {
+        std::iter::once(edge).chain(buttons.iter().map(of))
+    };
+    ends(0.0, |b| b.right).flat_map(move |left| {
+        ends(size.width_mm, |b| b.left)
+            .filter(move |&right| right > left)
+            .flat_map(move |right| {
+                ends(0.0, |b| b.bottom).flat_map(move |top| {
+                    ends(size.height_mm, |b| b.top)
+                        .filter(move |&bottom| bottom > top)
+                        .map(move |bottom| PadRect {
+                            left,
+                            top,
+                            right,
+                            bottom,
+                        })
+                })
+            })
+            .filter(move |rect| !buttons.iter().any(|button| button.overlaps(rect)))
+    })
+}
+
 impl ButtonLine {
-    /// The part of the touchpad where [`Self::area_at`] gives this button.
-    pub fn button_rect(&self, button: usize, pad: PadSize) -> PadRect {
+    pub fn places(&self, pad: PadSize) -> Places {
+        let rects: [PadRect; MAX_BUTTONS] =
+            std::array::from_fn(|button| self.button_rect(button, pad));
+        Places::new(&rects[..self.buttons.min(MAX_BUTTONS)], pad)
+    }
+
+    fn button_rect(&self, button: usize, pad: PadSize) -> PadRect {
         let (mut left, mut right) = (0.0, pad.width_mm);
         let (mut top, mut bottom) = (0.0, pad.height_mm);
         match self.side {
@@ -86,22 +210,6 @@ impl ButtonLine {
             right,
             bottom,
         }
-    }
-
-    pub fn area_at(&self, at: Point, pad: PadSize) -> Area {
-        let (from_edge, along, length) = match self.side {
-            Side::Left => (at.x, at.y, pad.height_mm),
-            Side::Right => (pad.width_mm - at.x, at.y, pad.height_mm),
-            Side::Top => (at.y, at.x, pad.width_mm),
-            Side::Bottom => (pad.height_mm - at.y, at.x, pad.width_mm),
-        };
-        if from_edge >= self.width_mm {
-            return Area::Character;
-        }
-        let button = (1..self.buttons)
-            .take_while(|&next| along >= self.start_of(next, length))
-            .count();
-        Area::Button(button)
     }
 
     /// Where a button begins on a line of this length, or the line's end for

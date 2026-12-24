@@ -5,7 +5,7 @@ use std::ops::Range;
 
 use super::{Canvas, Grip, ICON, ICON_ALPHA, Light, Pixel, RING, RING_ACTIVE, Rgb, Touches, WELL};
 use super::{TitleBar, coverage, fill, length, mix, shade, stroke};
-use crate::fingers::{Finger, Job, MAX_BUTTONS, Phase, Side};
+use crate::fingers::{Finger, Job, MAX_BUTTONS, Phase};
 use crate::gamepad::PadButton;
 use crate::overlay::layout::{Layout, PAD_CORNER, Pad, rounded_box};
 use crate::overlay::model::Mode;
@@ -131,8 +131,8 @@ struct Scene {
     gauge: Gauge,
 }
 
-/// Where the character is running and how hard, in the middle of the area
-/// that controls it.
+/// Where the character is running and how hard, in the middle of the largest
+/// part without buttons.
 struct Gauge {
     center: (f32, f32),
     radius: f32,
@@ -197,7 +197,7 @@ impl Scene {
             ((low + high) / 2.0, ((high - low) / 2.0).max(0.0))
         };
         let buttons = std::array::from_fn(|button| {
-            let rect = pad.line.button_rect(button, pad.size);
+            let rect = pad.places.rect(button).unwrap_or_default();
             let (x, half_width) = span(rect.left, rect.right, per_mm.0, half.0);
             let (y, half_height) = span(rect.top, rect.bottom, per_mm.1, half.1);
             DrawnButton {
@@ -206,20 +206,16 @@ impl Scene {
                 label: pad.labels[button],
             }
         });
-        // The character area is the pad without the line.
-        let (across, down) = (
-            pad.line.width_mm * per_mm.0 / 2.0,
-            pad.line.width_mm * per_mm.1 / 2.0,
-        );
-        let ((x, y), taken) = match pad.line.side {
-            Side::Left => ((across, 0.0), (across, 0.0)),
-            Side::Right => ((-across, 0.0), (across, 0.0)),
-            Side::Top => ((0.0, down), (0.0, down)),
-            Side::Bottom => ((0.0, -down), (0.0, down)),
-        };
+        let room = pad.places.room();
         let gauge = Gauge::new(
-            (center.0 + x, center.1 + y),
-            (half.0 - taken.0, half.1 - taken.1),
+            (
+                center.0 - half.0 + (room.left + room.right) / 2.0 * per_mm.0,
+                center.1 - half.1 + (room.top + room.bottom) / 2.0 * per_mm.1,
+            ),
+            (
+                room.width() * per_mm.0 / 2.0,
+                room.height() * per_mm.1 / 2.0,
+            ),
             knob,
         );
         Self {
@@ -233,7 +229,7 @@ impl Scene {
                 RING
             },
             buttons,
-            count: pad.line.buttons.min(MAX_BUTTONS),
+            count: pad.places.count(),
             per_mm,
             grip: Grip::new(layout, mode),
             gauge,

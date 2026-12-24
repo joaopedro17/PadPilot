@@ -3,14 +3,16 @@
 use std::ops::RangeInclusive;
 
 use eframe::egui::{self, RichText, Vec2};
-use padpilot_core::action_rpg::{BUTTONS, GameType, LINE_WIDTH_MM, PadSettings, Press};
+use padpilot_core::action_rpg::{BUTTONS, GameType, LINE_WIDTH_MM, PadSettings, Placement, Press};
 use padpilot_core::config::{Config, LogLevel};
 use padpilot_core::fingers::Side;
 use padpilot_core::stick::{LiftBehavior, StickSettings};
-use padpilot_core::touchpad::PadSize;
 
 use super::pictures::{self, Picture};
+use super::preview::Preview;
 
+/// Larger ones, from a line, can be made smaller here.
+const SIDE_SHOWN_MM: RangeInclusive<f32> = 8.0..=60.0;
 const TRAVEL_MM: RangeInclusive<f32> = 3.0..=30.0;
 const DEAD_ZONE_PERCENT: RangeInclusive<f32> = 0.0..=30.0;
 const ACCELERATION_PERCENT: RangeInclusive<f32> = 0.0..=100.0;
@@ -20,7 +22,8 @@ pub enum Action {
     RestoreDefaults,
 }
 
-pub fn layout(ui: &mut egui::Ui, config: &mut Config, size: PadSize) {
+pub fn layout(ui: &mut egui::Ui, config: &mut Config, preview: &mut Preview) {
+    let size = preview.pad;
     heading(ui, "Game type");
     ui.horizontal(|ui| {
         let game = &mut config.game_type;
@@ -45,16 +48,41 @@ pub fn layout(ui: &mut egui::Ui, config: &mut Config, size: PadSize) {
 
     heading(ui, "Where the buttons are");
     ui.horizontal(|ui| {
-        for (side, text) in [
-            (Side::Left, "Left"),
-            (Side::Right, "Right"),
-            (Side::Top, "Top"),
-            (Side::Bottom, "Bottom"),
+        ui.spacing_mut().item_spacing.x = 6.0;
+        let line = |side| (Placement::Line, side);
+        let mut chosen = match pad.placement {
+            Placement::Line => line(pad.side),
+            // Any side: only the placement counts.
+            Placement::Free => (Placement::Free, Side::Left),
+        };
+        let before = chosen;
+        for (choice, text) in [
+            (line(Side::Left), "Left"),
+            (line(Side::Right), "Right"),
+            (line(Side::Top), "Top"),
+            (line(Side::Bottom), "Bottom"),
+            ((Placement::Free, Side::Left), "Free"),
         ] {
-            let picture = with(&|pad| pad.side = side);
-            pictures::choice(ui, 4, &mut pad.side, side, text, &picture);
+            let picture = with(&|pad| {
+                pad.placement = choice.0;
+                if choice.0 == Placement::Line {
+                    pad.side = choice.1;
+                }
+            });
+            pictures::choice(ui, 5, &mut chosen, choice, text, &picture);
+        }
+        if chosen != before {
+            preview.refused = false;
+            pad.placement = chosen.0;
+            if chosen.0 == Placement::Line {
+                pad.side = chosen.1;
+            }
         }
     });
+    if pad.placement == Placement::Free {
+        free_buttons(ui, pad, preview);
+        return;
+    }
 
     heading(ui, "How many buttons");
     ui.horizontal(|ui| {
@@ -77,6 +105,70 @@ pub fn layout(ui: &mut egui::Ui, config: &mut Config, size: PadSize) {
     slider(ui, &mut pad.line_width_mm, LINE_WIDTH_MM, 1.0, |mm| {
         format!("{mm:.0} mm")
     });
+}
+
+/// The button selected in the large picture, and adding and removing.
+fn free_buttons(ui: &mut egui::Ui, pad: &mut PadSettings, preview: &mut Preview) {
+    let size = preview.pad;
+    let mut free = pad.free_buttons(size);
+    let Some(place) = free.all().get(preview.selected).map(|button| button.place) else {
+        return;
+    };
+    let (mut width, mut height) = (place.width(), place.height());
+    let mut resized = false;
+
+    heading(ui, "Size of the selected button");
+    ui.spacing_mut().slider_width = 270.0;
+    for (name, mm) in [("wide", &mut width), ("high", &mut height)] {
+        // The slider rounds what it is given; that is not a change yet.
+        let (min, max) = (*SIDE_SHOWN_MM.start(), *SIDE_SHOWN_MM.end());
+        let before = mm.round().clamp(min, max);
+        let mut shown = before;
+        slider(ui, &mut shown, SIDE_SHOWN_MM, 1.0, |mm| {
+            format!("{mm:.0} mm {name}")
+        });
+        if shown != before {
+            *mm = shown;
+            resized = true;
+        }
+    }
+    let mut fits = resized.then(|| free.resize(preview.selected, width, height, size));
+
+    heading(ui, "How many buttons");
+    let count = free.all().len();
+    ui.horizontal(|ui| {
+        let button = |ui: &mut egui::Ui, text: &str, enabled: bool| {
+            let button = egui::Button::new(text).min_size(Vec2::new(178.0, 44.0));
+            ui.add_enabled(enabled, button).clicked()
+        };
+        if button(ui, "Add a button", count < *BUTTONS.end()) {
+            let added = free.add(size);
+            if added {
+                preview.selected = count;
+            }
+            fits = Some(added);
+        }
+        if button(ui, "Remove this one", count > *BUTTONS.start()) {
+            fits = Some(free.remove(preview.selected));
+        }
+    });
+    if let Some(fits) = fits {
+        preview.refused = !fits;
+        if fits {
+            pad.free = Some(free);
+        }
+    }
+    ui.add_space(6.0);
+    let wide = |ui: &mut egui::Ui, text: &str| ui.add_sized([366.0, 44.0], egui::Button::new(text));
+    if pad.free.is_some() {
+        if wide(ui, "Start again from the line").clicked() {
+            preview.discarded = pad.free.take();
+            preview.refused = false;
+        }
+    } else if preview.discarded.is_some() && wide(ui, "Bring my buttons back").clicked() {
+        pad.free = preview.discarded.take();
+        preview.refused = false;
+    }
 }
 
 pub fn feel(ui: &mut egui::Ui, config: &mut Config) {

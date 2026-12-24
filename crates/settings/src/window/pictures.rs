@@ -144,7 +144,7 @@ fn pad(painter: &Painter, area: Rect, pad: &Pad, lit: Option<usize>) -> Rect {
     let height = area.height().min(area.width() / shape);
     let body = Rect::from_center_size(area.center(), Vec2::new(height * shape, height));
     painter.rect(body, 3.0, WELL, Stroke::new(1.0, EDGE), StrokeKind::Outside);
-    for button in 0..pad.line.buttons {
+    for button in 0..pad.places.count() {
         let color = if lit == Some(button) { ACCENT } else { BUTTON };
         let rect = button_on(body, pad, button).shrink(0.8);
         painter.rect_filled(rect, 1.0, color);
@@ -154,7 +154,7 @@ fn pad(painter: &Painter, area: Rect, pad: &Pad, lit: Option<usize>) -> Rect {
 
 /// Where a button is on a pad drawn at `body`.
 pub fn button_on(body: Rect, pad: &Pad, button: usize) -> Rect {
-    let rect = pad.line.button_rect(button, pad.size);
+    let rect = pad.places.rect(button).unwrap_or_default();
     let per_mm = body.size() / Vec2::new(pad.size.width_mm, pad.size.height_mm);
     Rect::from_min_max(
         body.min + Vec2::new(rect.left, rect.top) * per_mm,
@@ -163,7 +163,7 @@ pub fn button_on(body: Rect, pad: &Pad, button: usize) -> Rect {
 }
 
 fn playing(painter: &Painter, area: Rect, shown: &Pad, time: f32) {
-    let button = shown.line.buttons / 2;
+    let button = shown.places.count() / 2;
     let pressing = (0.2..0.55).contains(&time);
     let body = pad(painter, area, shown, pressing.then_some(button));
     let (x, y) = (time * TAU).sin_cos();

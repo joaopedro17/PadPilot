@@ -276,13 +276,16 @@ impl SettingsWindow {
                 },
             );
             ui.add_space(8.0);
-            ui.vertical(|ui| self.preview.show(ui, &mut self.config));
+            ui.vertical(|ui| {
+                let placing = self.page == Page::Layout;
+                self.preview.show(ui, &mut self.config, placing)
+            });
         });
     }
 
     fn page(&mut self, ui: &mut egui::Ui) {
         match self.page {
-            Page::Layout => pages::layout(ui, &mut self.config, self.preview.pad),
+            Page::Layout => pages::layout(ui, &mut self.config, &mut self.preview),
             Page::Feel => pages::feel(ui, &mut self.config),
             Page::More => match pages::more(ui, &mut self.config) {
                 Some(pages::Action::OpenLogs) => self.open_logs(),

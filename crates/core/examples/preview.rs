@@ -24,8 +24,11 @@ fn main() -> std::io::Result<()> {
     let layouts = if args.next().as_deref() == Some("pad") {
         [Side::Left, Side::Right, Side::Top, Side::Bottom]
             .map(|side| {
-                let mut pad = PadSettings::default().pad(PadSize::TYPICAL);
-                pad.line.side = side;
+                let settings = PadSettings {
+                    side,
+                    ..PadSettings::default()
+                };
+                let pad = settings.pad(PadSize::TYPICAL);
                 Layout::pad(pad, DEFAULT_PAD_WIDTH, scale)
             })
             .to_vec()
@@ -52,7 +55,7 @@ fn write_row(out: &mut impl Write, layout: &Layout) -> std::io::Result<()> {
     // The third button is pressed, whatever the side.
     let button = match layout.shape() {
         Shape::Pad(pad) => {
-            let rect = pad.line.button_rect(2, pad.size);
+            let rect = pad.places.rect(2).unwrap_or_default();
             ((rect.left + rect.right) / 2.0, rect.bottom - 3.0)
         }
         Shape::Joystick => (0.0, 0.0),

@@ -4,6 +4,7 @@
 pub mod action_rpg;
 pub mod config;
 pub mod fingers;
+pub mod free_buttons;
 pub mod gamepad;
 pub mod overlay;
 mod presses;

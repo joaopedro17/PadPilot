@@ -171,7 +171,7 @@ impl Overlay {
         }
         let (pad, presses) = self.pad.as_mut()?;
         self.taps.frame(fingers, now);
-        presses.frame(fingers, now, |at| pad.line.area_at(at, size));
+        presses.frame(fingers, now, |at| pad.places.area_at(at, size));
         for finger in fingers.iter().filter(|f| f.job == Job::Character) {
             if finger.phase == Phase::Landed {
                 // Also stops a character that was left running.

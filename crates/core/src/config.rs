@@ -2,10 +2,11 @@
 //! a misspelled or impossible one is an error, so it is never silently ignored.
 
 use serde::Deserialize;
-use toml_edit::{Array, DocumentMut, Item, Table, value};
+use toml_edit::{Array, DocumentMut, InlineTable, Item, Table, value};
 
-use crate::action_rpg::{BUTTONS, GameType, LINE_WIDTH_MM, PadSettings, Press};
-use crate::fingers::{MAX_BUTTONS, Side};
+use crate::action_rpg::{BUTTONS, GameType, LINE_WIDTH_MM, PadSettings, Placement, Press};
+use crate::fingers::{MAX_BUTTONS, PadRect, Side};
+use crate::free_buttons::{FreeButton, FreeButtons};
 use crate::gamepad::PadButton;
 use crate::stick::{
     DEFAULT_DEAD_ZONE, DEFAULT_FULL_TRAVEL, LiftBehavior, SettingsError, StickSettings,
@@ -24,6 +25,10 @@ pub const TEMPLATE: &str = "\
 type = \"racing\"
 
 [action_rpg]
+# \"line\" puts the buttons along one edge of the touchpad. \"free\" puts each one
+# where you want it; the settings window does that and writes them here as
+# \"free\", in millimetres from the touchpad's top left corner.
+placement = \"line\"
 # The edge of the touchpad with the buttons: \"left\", \"right\", \"top\" or \"bottom\".
 side = \"left\"
 # How many buttons, from 3 to 6, and how wide their line is, from 10 to 30.
@@ -125,6 +130,26 @@ impl Config {
         document["game"]["type"] = value(self.game_type.name());
         let pad = &self.action_rpg;
         let section = &mut document["action_rpg"];
+        section["placement"] = value(pad.placement.name());
+        if let Some(free) = &pad.free {
+            let written = |button: &FreeButton| {
+                let place = button.place;
+                let mut table = InlineTable::new();
+                table.insert("does", button.action.name().into());
+                for (key, mm) in [
+                    ("left", place.left),
+                    ("top", place.top),
+                    ("right", place.right),
+                    ("bottom", place.bottom),
+                ] {
+                    table.insert(key, rounded(mm, 1).into());
+                }
+                table
+            };
+            section["free"] = value(Array::from_iter(free.all().iter().map(written)));
+        } else if let Some(section) = section.as_table_like_mut() {
+            section.remove("free");
+        }
         section["side"] = value(pad.side.name());
         section["buttons"] = value(pad.buttons as i64);
         section["line_width_mm"] = value(rounded(pad.line_width_mm, 1));
@@ -207,6 +232,8 @@ struct GameSection {
 #[derive(Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct ActionRpgSection {
+    placement: Placement,
+    free: Option<Vec<FreeSection>>,
     side: Side,
     buttons: usize,
     line_width_mm: f32,
@@ -219,10 +246,36 @@ struct ActionRpgSection {
     actions: [PadButton; MAX_BUTTONS],
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FreeSection {
+    does: PadButton,
+    left: f32,
+    top: f32,
+    right: f32,
+    bottom: f32,
+}
+
+impl FreeSection {
+    fn button(&self) -> FreeButton {
+        FreeButton {
+            action: self.does,
+            place: PadRect {
+                left: self.left,
+                top: self.top,
+                right: self.right,
+                bottom: self.bottom,
+            },
+        }
+    }
+}
+
 impl Default for ActionRpgSection {
     fn default() -> Self {
         let defaults = PadSettings::default();
         Self {
+            placement: defaults.placement,
+            free: None,
             side: defaults.side,
             buttons: defaults.buttons,
             line_width_mm: defaults.line_width_mm,
@@ -251,7 +304,14 @@ impl ActionRpgSection {
                 "[action_rpg] line_width_mm must be from {min} to {max}"
             )));
         }
+        let free = self.free.map(|buttons| {
+            let buttons: Vec<_> = buttons.iter().map(FreeSection::button).collect();
+            FreeButtons::new(&buttons)
+                .map_err(|problem| ConfigError(format!("[action_rpg] free {problem}")))
+        });
         Ok(PadSettings {
+            placement: self.placement,
+            free: free.transpose()?,
             side: self.side,
             buttons: self.buttons,
             line_width_mm: self.line_width_mm,

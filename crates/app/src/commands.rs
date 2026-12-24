@@ -158,13 +158,11 @@ fn log_touches(duration: Duration, settings: &PadSettings) -> Result<(), Error> 
         "Touch the touchpad. Reading for {} s...",
         duration.as_secs()
     );
-    let line = settings.pad(PadSize::TYPICAL).line;
+    let places = settings.pad(PadSize::TYPICAL).places;
     let mut fingers = Fingers::default();
     println!(
-        "{} buttons on the {} edge, {:.0} mm wide, counted from the top or the left.",
-        line.buttons,
-        line.side.name(),
-        line.width_mm
+        "{} buttons, counted from the top or the left.",
+        places.count()
     );
     let mut palms = HashSet::new();
     let mut size = None;
@@ -177,7 +175,7 @@ fn log_touches(duration: Duration, settings: &PadSettings) -> Result<(), Error> 
             } = frame.size;
             println!("touchpad is {width_mm:.0} x {height_mm:.0} mm");
         }
-        for finger in fingers.frame(frame.contacts, |at| line.area_at(at, frame.size)) {
+        for finger in fingers.frame(frame.contacts, |at| places.area_at(at, frame.size)) {
             log_finger(finger);
             if finger.phase == Phase::Lifted {
                 palms.remove(&finger.id);

@@ -26,17 +26,19 @@ fn what_is_saved_comes_back() {
 
 #[test]
 fn each_window_shape_keeps_its_own_size() {
+    let size = PadSize {
+        width_mm: 120.0,
+        height_mm: 75.0,
+    };
     let pad = Pad {
-        size: PadSize {
-            width_mm: 120.0,
-            height_mm: 75.0,
-        },
-        line: ButtonLine {
+        size,
+        places: ButtonLine {
             side: Side::Left,
             buttons: 6,
             width_mm: 16.0,
             bigger: None,
-        },
+        }
+        .places(size),
         labels: PadButton::DEFAULT_LINE,
     };
     let mut state = WindowState::default();
