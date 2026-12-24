@@ -80,6 +80,8 @@ pub fn layout(ui: &mut egui::Ui, config: &mut Config, size: PadSize) {
 }
 
 pub fn feel(ui: &mut egui::Ui, config: &mut Config) {
+    // Everything fits without scrolling.
+    ui.spacing_mut().item_spacing.y = 6.0;
     let is_racing = config.game_type == GameType::Racing;
     if !is_racing {
         let press = &mut config.action_rpg.press;
