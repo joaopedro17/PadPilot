@@ -15,9 +15,9 @@ the touchpad become an ordinary Xbox controller for the game. There are two game
 
 - **Racing** (made for Forza Horizon): slide up for throttle, down for brake, sideways to
   steer.
-- **Action RPG** (made for Path of Exile 2): one finger runs the character in any direction,
-  and buttons on the touchpad, in a line or wherever you put them, attack, dodge and drink
-  flasks.
+- **Action RPG** (for games like Path of Exile 2): one finger runs the character in any
+  direction, and buttons on the touchpad, in a line or wherever you put them, press the
+  controller's buttons.
 
 How far the finger has to travel is adjustable, so even a very small range of motion can
 reach full throttle, full lock or full running speed.
@@ -81,8 +81,8 @@ where the buttons are.
 If two fingers at a time are hard, choose **Keep running** in the settings. The character
 goes on when you lift, so the same finger can press a button; touch outside the buttons to stop.
 
-There are 3 to 6 buttons, and each can be any of these: A, B, X, Y, LB, RB, LT, RT, Life
-(left on the D-pad, the life flask in Path of Exile 2) and the D-pad's other directions. One
+There are 3 to 6 buttons, and each can be any of these: A, B, X, Y, LB, RB, LT, RT
+and the four directions of the D-pad. What each one does is up to the game. One
 touch is one button press: PadPilot has no macros and no automatic repeat.
 
 ## The window
@@ -133,7 +133,7 @@ For both game types, each with its own values:
 For Action RPG only:
 
 - **Where the buttons are**: in a line along one edge of the touchpad, or **Free**.
-  - In a line, you choose the edge, how many buttons, how wide, and a bigger attack button.
+  - In a line, you choose the edge, how many buttons, how wide, and a bigger A button.
   - With Free, click a button in the picture and then its new place, and give each one its
     own size. Buttons cannot overlap, and enough space always stays free to run the
     character and to leave joystick mode.
