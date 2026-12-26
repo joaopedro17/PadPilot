@@ -5,6 +5,7 @@ fn finger(id: u32, tip: bool, x: f32, y: f32) -> RawContact {
     RawContact {
         id,
         tip,
+        palm: false,
         position: Point { x, y },
     }
 }
@@ -128,6 +129,31 @@ fn pad_scale_converts_counts_to_millimeters() {
     let point = scale.point(500, 100);
     assert_close(point.x, 50.0);
     assert_close(point.y, 50.0);
+}
+
+#[test]
+fn pad_scale_knows_the_full_size_of_the_pad() {
+    let scale = PadScale::new(axis(1000, 1000, 0x11, -2), axis(500, 250, 0x11, -1));
+    assert_close(scale.size.width_mm, 100.0);
+    assert_close(scale.size.height_mm, 250.0);
+    let assumed = PadScale::new(axis(2000, 0, 0, 0), axis(1000, 0, 0, 0));
+    assert_close(assumed.size.width_mm, 100.0);
+    assert_close(assumed.size.height_mm, 50.0);
+}
+
+#[test]
+fn positions_start_at_zero_on_a_pad_whose_counts_do_not() {
+    let mut x = axis(1100, 1000, 0x11, -2);
+    x.logical_min = 100;
+    let mut y = axis(550, 500, 0x11, -2);
+    y.logical_min = 50;
+    let scale = PadScale::new(x, y);
+    let corner = scale.point(100, 50);
+    assert_close(corner.x, 0.0);
+    assert_close(corner.y, 0.0);
+    let opposite = scale.point(1100, 550);
+    assert_close(opposite.x, scale.size.width_mm);
+    assert_close(opposite.y, scale.size.height_mm);
 }
 
 #[test]

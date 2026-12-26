@@ -1,6 +1,6 @@
 [package]
 name = "padpilot"
-description = "On-screen joystick that drives racing games from a laptop trackpad"
+description = "On-screen controller for racing games and action RPGs, driven by a laptop touchpad"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

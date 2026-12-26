@@ -3,12 +3,17 @@
 //! Without arguments PadPilot shows the on-screen joystick. The other
 //! commands test one piece at a time, for checking a new machine.
 
+use std::collections::HashSet;
 use std::ops::ControlFlow;
 use std::process::ExitCode;
 use std::time::Duration;
 
+use padpilot_core::action_rpg::PadSettings;
+use padpilot_core::config::Config;
+use padpilot_core::fingers::{Finger, Fingers, Job, Phase};
 use padpilot_core::gamepad::{GamepadState, racing_state};
-use padpilot_core::stick::{Contact, Deflection, Stick, StickSettings};
+use padpilot_core::stick::{Deflection, Stick, StickSettings};
+use padpilot_core::touchpad::PadSize;
 use tracing::{Level, debug, error, info, trace};
 use windows::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
 
@@ -25,8 +30,10 @@ Usage:
   padpilot freeze [seconds]     the same, but the window freezes after joystick
                                 mode has been on for the seconds (default 10),
                                 to check that the watchdog steps in
+  padpilot pad [seconds]        show the touchpad window for action RPGs and the
+                                fingers on it, whatever the settings say
   padpilot throttle [seconds]   plug in the virtual controller and hold 50% throttle
-  padpilot touchpad [seconds]   log finger touch-down, movement and lift
+  padpilot touchpad [seconds]   log every finger and the area it landed in
   padpilot drive [seconds]      drive the virtual controller from the touchpad
 
 Seconds default to 30 for the test commands.";
@@ -54,10 +61,15 @@ impl Command {
             "overlay" | "telemetry" => Some(Self::Overlay(overlay::Options {
                 joystick_limit: seconds.map(Duration::from_secs),
                 telemetry: name == "telemetry",
-                freeze_after: None,
+                ..overlay::Options::default()
             })),
             "freeze" => Some(Self::Overlay(overlay::Options {
                 freeze_after: Some(Duration::from_secs(seconds.unwrap_or(FREEZE_AFTER_SECONDS))),
+                ..overlay::Options::default()
+            })),
+            "pad" => Some(Self::Overlay(overlay::Options {
+                joystick_limit: seconds.map(Duration::from_secs),
+                show_pad: true,
                 ..overlay::Options::default()
             })),
             "throttle" => Some(Self::Throttle(duration)),
@@ -76,12 +88,12 @@ impl Command {
         }
     }
 
-    fn run(self, settings: StickSettings) -> Result<(), Error> {
+    fn run(self, config: Config) -> Result<(), Error> {
         match self {
             Self::Throttle(hold) => hold_half_throttle(hold),
-            Self::Touchpad(duration) => log_touches(duration),
-            Self::Drive(duration) => drive(duration, settings),
-            Self::Overlay(options) => overlay::run(options, settings),
+            Self::Touchpad(duration) => log_touches(duration, &config.action_rpg),
+            Self::Drive(duration) => drive(duration, config.stick),
+            Self::Overlay(options) => overlay::run(options, config),
         }
     }
 }
@@ -115,7 +127,7 @@ pub fn run(args: impl Iterator<Item = String>) -> ExitCode {
     println!("Logging to {}", logs.display());
 
     loaded.report();
-    let result = command.run(loaded.config.stick);
+    let result = command.run(loaded.config);
     if let Err(err) = &result {
         error!(target: "app", "{err}");
         eprintln!("Failed: {err}");
@@ -141,33 +153,64 @@ fn hold_half_throttle(hold: Duration) -> Result<(), Error> {
     Ok(())
 }
 
-fn log_touches(duration: Duration) -> Result<(), Error> {
+fn log_touches(duration: Duration, settings: &PadSettings) -> Result<(), Error> {
     println!(
         "Touch the touchpad. Reading for {} s...",
         duration.as_secs()
     );
-    let mut touching = false;
-    let mut moves = 0u32;
-    touchpad::listen(Some(duration), |contact| {
-        match contact {
-            Contact::Touching(at) if !touching => {
-                touching = true;
-                moves = 0;
-                debug!(target: "reader", x_mm = at.x, y_mm = at.y, "touch down");
-                println!("touch down at {:6.1} mm, {:6.1} mm", at.x, at.y);
+    let places = settings.pad(PadSize::TYPICAL).places;
+    let mut fingers = Fingers::default();
+    println!(
+        "{} buttons, counted from the top or the left.",
+        places.count()
+    );
+    let mut palms = HashSet::new();
+    let mut size = None;
+    touchpad::listen(Some(duration), |frame| {
+        if size != Some(frame.size) {
+            size = Some(frame.size);
+            let PadSize {
+                width_mm,
+                height_mm,
+            } = frame.size;
+            println!("touchpad is {width_mm:.0} x {height_mm:.0} mm");
+        }
+        for finger in fingers.frame(frame.contacts, |at| places.area_at(at, frame.size)) {
+            log_finger(finger);
+            if finger.phase == Phase::Lifted {
+                palms.remove(&finger.id);
             }
-            Contact::Touching(at) => {
-                moves += 1;
-                trace!(target: "reader", x_mm = at.x, y_mm = at.y, "move");
-            }
-            Contact::Lifted => {
-                touching = false;
-                debug!(target: "reader", moves, "lift");
-                println!("lift after {moves} moves");
+        }
+        for contact in frame.contacts.iter().filter(|c| c.tip && c.palm) {
+            if palms.insert(contact.id) {
+                debug!(target: "reader", id = contact.id, "palm");
+                println!("finger {}: the touchpad says this is a palm", contact.id);
             }
         }
         ControlFlow::Continue(())
     })
+}
+
+fn log_finger(finger: &Finger) {
+    let Finger { id, job, phase, at } = *finger;
+    let job = match job {
+        Job::Character => "character".to_owned(),
+        Job::Button(index) => format!("button {}", index + 1),
+        Job::Ignored => "ignored".to_owned(),
+    };
+    let verb = match phase {
+        Phase::Landed => "lands",
+        Phase::Lifted => "lifts",
+        Phase::Down => {
+            trace!(target: "reader", id, job, x_mm = at.x, y_mm = at.y, "down");
+            return;
+        }
+    };
+    debug!(target: "reader", id, job, x_mm = at.x, y_mm = at.y, "{verb}");
+    println!(
+        "finger {id} {verb}: {job} at {:.1} mm, {:.1} mm",
+        at.x, at.y
+    );
 }
 
 /// Finger movement deflects the stick; the stick drives the controller.
@@ -179,7 +222,10 @@ fn drive(duration: Duration, settings: StickSettings) -> Result<(), Error> {
     println!("Slide up for throttle, down for brake, sideways to steer. Lift to release.");
 
     let mut failure = None;
-    touchpad::listen(Some(duration), |contact| {
+    touchpad::listen(Some(duration), |frame| {
+        let Some(contact) = frame.first else {
+            return ControlFlow::Continue(());
+        };
         stick.apply(contact);
         let state = racing_state(stick.output());
         trace!(target: "stick", ?contact, ?state, "update");

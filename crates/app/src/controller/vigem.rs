@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use padpilot_core::gamepad::GamepadState;
 use tracing::{debug, info};
-use vigem_client::{Client, TargetId, XGamepad, Xbox360Wired};
+use vigem_client::{Client, TargetId, XButtons, XGamepad, Xbox360Wired};
 
 use super::VirtualController;
 use crate::error::Error;
@@ -38,7 +38,9 @@ impl Vigem {
 impl VirtualController for Vigem {
     fn send(&mut self, state: GamepadState) -> Result<(), Error> {
         let gamepad = XGamepad {
+            buttons: XButtons { raw: state.buttons },
             thumb_lx: state.left_stick_x,
+            thumb_ly: state.left_stick_y,
             right_trigger: state.right_trigger,
             left_trigger: state.left_trigger,
             ..XGamepad::default()

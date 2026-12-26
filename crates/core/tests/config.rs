@@ -89,6 +89,7 @@ fn changed() -> Config {
     Config {
         stick: StickSettings::new(LiftBehavior::HoldPosition, 7.5, 0.12).unwrap(),
         log_level: LogLevel::Debug,
+        ..Config::default()
     }
 }
 
@@ -141,6 +142,7 @@ fn every_choice_is_written_so_it_reads_back() {
         let config = Config {
             stick: StickSettings::new(lift, 10.0, 0.05).unwrap(),
             log_level: level,
+            ..Config::default()
         };
         assert_eq!(Config::parse(&config.write_into(TEMPLATE)).unwrap(), config);
     }

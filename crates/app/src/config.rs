@@ -34,7 +34,7 @@ pub fn read() -> Loaded {
             Err(err) => (Config::default(), Outcome::Problem(err.to_string())),
         },
         Err(err) if err.kind() == io::ErrorKind::NotFound => match create(&path) {
-            Ok(()) => (Config::default(), Outcome::Created),
+            Ok(config) => (config, Outcome::Created),
             Err(err) => (
                 Config::default(),
                 Outcome::Problem(format!("cannot create the file: {err}")),
@@ -69,7 +69,7 @@ impl Loaded {
         match &self.outcome {
             Outcome::Read => info!(target: "config", %path, ?config, "config loaded"),
             Outcome::Created => {
-                info!(target: "config", %path, ?config, "created config file with the defaults");
+                info!(target: "config", %path, ?config, "created config file");
             }
             Outcome::Problem(problem) => {
                 error!(target: "config", %path, %problem, ?config, "config not usable, using defaults");
@@ -82,15 +82,23 @@ impl Loaded {
 }
 
 /// Never overwrites: if the file appeared in the meantime, it is left alone.
-fn create(path: &Path) -> io::Result<()> {
+/// Returns the settings in the new file: the defaults, or for a build being
+/// tested, the ones the released PadPilot uses.
+fn create(path: &Path) -> io::Result<Config> {
+    let config = padpilot_logging::released_config_path()
+        .and_then(|released| std::fs::read_to_string(released).ok())
+        .and_then(|text| Config::parse(&text).ok())
+        .unwrap_or_default();
+    let text = config.write_into(TEMPLATE);
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
     match std::fs::File::create_new(path) {
-        Ok(mut file) => file.write_all(TEMPLATE.replace('\n', "\r\n").as_bytes()),
-        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => Ok(()),
-        Err(err) => Err(err),
+        Ok(mut file) => file.write_all(text.replace('\n', "\r\n").as_bytes())?,
+        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
+        Err(err) => return Err(err),
     }
+    Ok(config)
 }
 
 fn warn_user(text: &str) {

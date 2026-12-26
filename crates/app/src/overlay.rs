@@ -2,7 +2,8 @@
 //!
 //! Always on top, never focused, transparent around the circle. Right-click
 //! the joystick to enter joystick mode: the cursor is kept on the joystick
-//! and the touchpad drives the virtual controller. Right-click again to leave.
+//! and the touchpad drives the virtual controller. Right-click again to leave;
+//! in an action RPG, with every finger lifted first.
 //! In normal mode the window moves by its title bar and resizes by the
 //! handle in its corner or by scrolling over the joystick; its place, size
 //! and opacity are saved.
@@ -22,13 +23,17 @@ use std::mem::size_of;
 use std::ops::ControlFlow;
 use std::time::{Duration, Instant};
 
+use padpilot_core::action_rpg::{GameType, Press};
+use padpilot_core::config::Config;
+use padpilot_core::fingers::{Fingers, MAX_BUTTONS, Phase};
 use padpilot_core::gamepad::GamepadState;
-use padpilot_core::overlay::layout::{Layout, Region};
+use padpilot_core::overlay::layout::{Layout, Pad, Region, Shape};
 use padpilot_core::overlay::model::{Command, HitKind, Mode, Overlay};
-use padpilot_core::overlay::paint::Painter;
-use padpilot_core::stick::{Contact, StickSettings};
+use padpilot_core::overlay::paint::{Light, Painter};
+use padpilot_core::stick::{Contact, Deflection, StickSettings};
+use padpilot_core::touchpad::PadSize;
 use padpilot_core::watchdog::{HEARTBEAT_EVERY, Message};
-use padpilot_core::window_state::{Opacity, WindowState};
+use padpilot_core::window_state::WindowState;
 use tracing::{debug, error, info, trace, warn};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
@@ -87,6 +92,8 @@ pub struct Options {
     /// For testing the watchdog: the window freezes after joystick mode has
     /// been on this long.
     pub freeze_after: Option<Duration>,
+    /// For testing: the pad window, whatever the settings say.
+    pub show_pad: bool,
 }
 
 /// Windows drops the cursor lock on its own now and then (for example when
@@ -96,10 +103,17 @@ const HEARTBEAT_TIMER: usize = 2;
 /// Handling one input event longer than this is logged.
 const SLOW_INPUT: Duration = Duration::from_millis(100);
 const CAGE_EVERY: Duration = Duration::from_millis(100);
+/// A touchpad reports a resting finger over 100 times a second; the longest
+/// gap seen on a busy computer was 266 ms. After this long, the fingers are
+/// gone, or the touchpad is.
+const SILENT_AFTER: Duration = Duration::from_millis(500);
 /// While the resize handle is held, the cursor is followed this often. A
 /// window that never takes focus cannot capture the mouse, so it is polled.
 const RESIZE_TIMER: usize = 3;
 const RESIZE_EVERY_MS: u32 = 16;
+/// While a short tap on a button waits to be released.
+const RELEASE_TIMER: usize = 4;
+const RELEASE_EVERY_MS: u32 = 10;
 /// The window state is saved once it has stayed unchanged this long.
 const SAVE_AFTER: Duration = Duration::from_secs(1);
 /// One notch of a mouse wheel; touchpads scroll in smaller steps.
@@ -122,7 +136,7 @@ thread_local! {
     static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
 }
 
-pub fn run(options: Options, settings: StickSettings) -> Result<(), Error> {
+pub fn run(options: Options, config: Config) -> Result<(), Error> {
     // SAFETY: a process-wide setting, made before any window exists. It
     // fails harmlessly when the setting was already made.
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
@@ -136,17 +150,26 @@ pub fn run(options: Options, settings: StickSettings) -> Result<(), Error> {
     let window = create_window()?;
     // SAFETY: `window` was just created by this thread.
     let scale = unsafe { GetDpiForWindow(window) } as f32 / USER_DEFAULT_SCREEN_DPI as f32;
-    let layout = Layout::new(saved.joystick_side, scale);
+    let reader = touchpad::Reader::attach(window)?;
+    let pad_size = reader.pad_size().unwrap_or(PadSize::TYPICAL);
+    let layout = layout_for(&config, options, &saved, pad_size, scale);
+    let (stick, pad_buttons) = controls_for(&config, options, pad_size);
+    let mut model = Overlay::new(stick);
+    model.set_pad(pad_buttons);
     let mut state = State {
         window,
         ticked: Instant::now(),
         caged: Instant::now(),
-        model: Overlay::new(settings),
+        model,
         layout,
         surface: Surface::new(layout.width(), layout.height())?,
         painter: Painter::new(layout),
         pad: Box::new(pad),
-        reader: touchpad::Reader::attach(window)?,
+        reader,
+        pad_size,
+        fingers: Fingers::default(),
+        reported: Instant::now(),
+        logged: Default::default(),
         failsafe: Failsafe::start(),
         telemetry: None,
         stale_since: None,
@@ -156,12 +179,11 @@ pub fn run(options: Options, settings: StickSettings) -> Result<(), Error> {
         options,
         joystick_since: None,
         game: None,
-        opacity: saved.opacity,
-        position: saved.position,
+        saved,
         resizing: None,
         unsaved_since: None,
         config: config::Watch::new(),
-        settings_window: SettingsWindow::new(),
+        settings_window: SettingsWindow::new(pad_size),
         // Last: it expects heartbeats from here on.
         pulse: Pulse::start(),
     };
@@ -242,6 +264,13 @@ struct State {
     painter: Painter,
     pad: Box<dyn VirtualController>,
     reader: touchpad::Reader,
+    pad_size: PadSize,
+    /// The fingers on the pad window; none while the joystick is shown.
+    fingers: Fingers,
+    /// When the touchpad last reported.
+    reported: Instant,
+    /// The buttons, and whether the character was running, as last logged.
+    logged: ([Light; MAX_BUTTONS], bool),
     failsafe: Failsafe,
     telemetry: Option<Telemetry>,
     /// `None` when it could not be started or went away.
@@ -254,9 +283,8 @@ struct State {
     /// When the knob on screen stopped matching the stick; `None`: it matches.
     stale_since: Option<Instant>,
     painted: Instant,
-    opacity: Opacity,
-    /// The last place the window was seen while not minimized.
-    position: Option<(i32, i32)>,
+    /// As last saved, except for the opacity, which is always current.
+    saved: WindowState,
     /// While the resize handle is held: where the window's bottom-right
     /// corner is, relative to the cursor.
     resizing: Option<(i32, i32)>,
@@ -280,7 +308,14 @@ impl State {
     }
 
     fn right_click(&mut self, x: i32, y: i32) {
-        if let Some(mode) = self.model.right_click(self.layout.region_at(x, y)) {
+        let now = Instant::now();
+        if self.model.is_from_playing(now) {
+            debug!(target: "overlay", taps = ?self.model.taps(), ?now, "right-click ignored");
+            return;
+        }
+        let taps = self.model.taps().clone();
+        if let Some(mode) = self.model.right_click(self.layout.region_at(x, y), now) {
+            debug!(target: "overlay", ?taps, ?now, ?mode, "right-click");
             self.mode_changed(mode);
         }
     }
@@ -296,8 +331,8 @@ impl State {
             return None;
         }
         if command == Some(Command::Opacity) {
-            self.opacity = self.opacity.next();
-            info!(target: "overlay", opacity = self.opacity.value(), "opacity changed");
+            self.saved.opacity = self.saved.opacity.next();
+            info!(target: "overlay", opacity = self.saved.opacity.value(), "opacity changed");
             self.changed();
             self.repaint();
             return None;
@@ -324,7 +359,7 @@ impl State {
             return;
         }
         let (cursor, origin) = (cursor_position(), window_rect(self.window));
-        let side = self.layout.side_for_corner(
+        let side = self.layout.size_for_corner(
             cursor.x - origin.left + grab_x,
             cursor.y - origin.top + grab_y,
         );
@@ -335,7 +370,7 @@ impl State {
         if self.resizing.take().is_some() {
             // SAFETY: a plain call; the timer may already be gone.
             let _ = unsafe { KillTimer(Some(self.window), RESIZE_TIMER) };
-            info!(target: "overlay", side = self.layout.joystick_side(), "resizing ended");
+            info!(target: "overlay", side = self.layout.size(), "resizing ended");
         }
     }
 
@@ -348,10 +383,10 @@ impl State {
         let origin = window_rect(self.window);
         let side = self
             .layout
-            .side_after_scroll(f32::from(delta) / WHEEL_NOTCH);
+            .size_after_scroll(f32::from(delta) / WHEEL_NOTCH);
         let (center_x, center_y) = self.layout.joystick_center();
         let center = (origin.left + center_x as i32, origin.top + center_y as i32);
-        let new = Layout::new(side.min(self.max_side()), self.layout.scale());
+        let new = self.layout.resized(side.min(self.max_size()));
         let (new_x, new_y) = new.joystick_center();
         self.resize(side, (center.0 - new_x as i32, center.1 - new_y as i32));
     }
@@ -359,7 +394,7 @@ impl State {
     /// Gives the joystick a new side (at 100% scaling) and puts the window's
     /// top-left corner at `origin`.
     fn resize(&mut self, side: f32, (x, y): (i32, i32)) {
-        let layout = Layout::new(side.min(self.max_side()), self.layout.scale());
+        let layout = self.layout.resized(side.min(self.max_size()));
         if layout.width() == self.layout.width() {
             return;
         }
@@ -375,12 +410,11 @@ impl State {
         }
     }
 
-    /// The largest side, at 100% scaling, that fits the screen the window is on.
-    fn max_side(&self) -> f32 {
+    /// The largest size, at 100% scaling, that fits the screen the window is on.
+    fn max_size(&self) -> f32 {
         let area = work_area(self.window);
-        let pixels =
-            (area.right - area.left).min(area.bottom - area.top - self.layout.title_bar_height());
-        pixels as f32 / self.layout.scale()
+        self.layout
+            .largest_size(area.right - area.left, area.bottom - area.top)
     }
 
     /// A minimized window has no real place on screen; the last one counts.
@@ -388,13 +422,10 @@ impl State {
         // SAFETY: a plain call on this thread's window.
         if !unsafe { IsIconic(self.window) }.as_bool() {
             let origin = window_rect(self.window);
-            self.position = Some((origin.left, origin.top));
+            self.saved.position = Some((origin.left, origin.top));
         }
-        WindowState {
-            position: self.position,
-            joystick_side: self.layout.joystick_side(),
-            opacity: self.opacity,
-        }
+        self.saved.keep_size(&self.layout);
+        self.saved
     }
 
     /// The window moved, changed size or opacity: save it soon.
@@ -412,6 +443,74 @@ impl State {
         if self.model.mode() == Mode::Joystick && self.caged.elapsed() >= CAGE_EVERY {
             self.cage_tick();
         }
+        if self.model.release_pending() {
+            self.release_tick();
+        }
+    }
+
+    /// Releases the buttons of short taps once the game had time to notice.
+    fn release_tick(&mut self) {
+        if let Some(state) = self.model.tick(Instant::now()) {
+            self.stale_since.get_or_insert_with(Instant::now);
+            self.send(state);
+        }
+        if !self.model.release_pending() {
+            // SAFETY: a plain call; the timer may already be gone.
+            let _ = unsafe { KillTimer(Some(self.window), RELEASE_TIMER) };
+        }
+    }
+
+    /// Returns whether the controller took it.
+    fn send(&mut self, state: GamepadState) -> bool {
+        self.log_play();
+        if let Err(err) = self.pad.send(state) {
+            error!(target: "controller", "{err}");
+            self.leave_joystick_mode("the virtual controller failed");
+            return false;
+        }
+        true
+    }
+
+    /// Logs each change of the buttons, and when the character starts and
+    /// stops running.
+    fn log_play(&mut self) {
+        if !matches!(self.layout.shape(), Shape::Pad(_)) {
+            return;
+        }
+        let model = &self.model;
+        let is_running = model.knob() != Deflection::NEUTRAL;
+        let now = (model.touches(&[]).buttons, is_running);
+        if now != self.logged {
+            self.logged = now;
+            debug!(
+                target: "stick",
+                pressed = ?model.buttons(Light::Pressed),
+                aimed = ?model.buttons(Light::Aimed),
+                is_running,
+                "playing"
+            );
+        }
+    }
+
+    /// Fingers the touchpad stopped reporting count as lifted: they must not
+    /// keep a button pressed or the way out of joystick mode closed.
+    fn lift_silent_fingers(&mut self) {
+        if !self.fingers.any_down()
+            || self.reported.elapsed() < SILENT_AFTER
+            || touchpad::input_waiting()
+        {
+            return;
+        }
+        warn!(target: "overlay", "the touchpad went silent, its fingers count as lifted");
+        let (Shape::Pad(pad), size) = (*self.layout.shape(), self.pad_size) else {
+            return;
+        };
+        self.fingers.frame(&[], |at| pad.places.area_at(at, size));
+        let now = Instant::now();
+        if let Some(state) = self.model.fingers(self.fingers.all(), size, now) {
+            self.stale_since.get_or_insert_with(Instant::now);
+            self.send(state);
+        }
     }
 
     /// Runs on the heartbeat timer.
@@ -419,7 +518,7 @@ impl State {
         self.ticked = Instant::now();
         self.heartbeat();
         if let Some(config) = self.config.changed() {
-            self.model.set_settings(config.stick);
+            self.apply(&config);
         }
         if self.resizing.is_none()
             && self
@@ -428,6 +527,48 @@ impl State {
         {
             self.save();
         }
+    }
+
+    /// New settings. When they change the window's shape or its buttons, a
+    /// button being pressed may no longer be there, so joystick mode ends.
+    fn apply(&mut self, config: &Config) {
+        let (stick, pad) = controls_for(config, self.options, self.pad_size);
+        self.model.set_settings(stick);
+        self.model.set_pad(pad);
+        self.saved.keep_size(&self.layout);
+        let scale = self.layout.scale();
+        let layout = layout_for(config, self.options, &self.saved, self.pad_size, scale);
+        if layout.shape() == self.layout.shape() {
+            return;
+        }
+        self.leave_joystick_mode("the game type or its buttons changed");
+        self.end_resize();
+        let surface = match Surface::new(layout.width(), layout.height()) {
+            Ok(surface) => surface,
+            Err(err) => {
+                error!(target: "overlay", "{err}");
+                return;
+            }
+        };
+        let origin = window_rect(self.window);
+        let (left, top) = (
+            origin.left + self.layout.width() - layout.width(),
+            origin.top + self.layout.height() - layout.height(),
+        );
+        self.layout = layout;
+        self.surface = surface;
+        self.painter = Painter::new(layout);
+        // The bottom-right corner stays, as far as the new shape fits there.
+        // SAFETY: a plain call on this thread's window.
+        let minimized = unsafe { IsIconic(self.window) }.as_bool();
+        let area = work_area(self.window);
+        let at = (!minimized).then(|| POINT {
+            x: left.min(area.right - layout.width()).max(area.left),
+            y: top.min(area.bottom - layout.height()).max(area.top),
+        });
+        info!(target: "overlay", shape = ?layout.shape(), "window shape changed");
+        self.changed();
+        self.repaint_at(at);
     }
 
     fn save(&mut self) {
@@ -444,6 +585,8 @@ impl State {
     }
 
     fn mode_changed(&mut self, mode: Mode) {
+        self.fingers = Fingers::default();
+        self.logged = Default::default();
         match mode {
             Mode::Joystick => {
                 self.end_resize();
@@ -464,13 +607,13 @@ impl State {
                 };
             }
             Mode::Normal => {
-                self.joystick_since = None;
+                let after = self.joystick_since.take().map(|since| since.elapsed());
                 self.game = None;
                 self.failsafe.disarm();
                 // SAFETY: as above. The timer may already be gone.
                 let _ = unsafe { KillTimer(Some(self.window), CAGE_TIMER) };
                 failsafe::release_cursor();
-                info!(target: "overlay", "left joystick mode, cursor lock released");
+                info!(target: "overlay", ?after, "left joystick mode, cursor lock released");
             }
         }
         // Entering and leaving both start from a released controller.
@@ -484,6 +627,7 @@ impl State {
     /// Joystick mode drives the game only while it is in front.
     fn focus_moved(&mut self, front: HWND) {
         if self.game.is_some_and(|game| game != front) {
+            info!(target: "overlay", front = focus::program_of(front), "another window");
             self.leave_joystick_mode("another window came to the front");
         }
     }
@@ -539,6 +683,7 @@ impl State {
 
     fn cage_tick(&mut self) {
         self.caged = Instant::now();
+        self.lift_silent_fingers();
         if let (Some(after), Some(since)) = (self.options.freeze_after, self.joystick_since)
             && since.elapsed() >= after
         {
@@ -604,8 +749,30 @@ impl State {
         let started = Instant::now();
         let mut latest = None;
         let mut last_contact = None;
-        let model = &mut self.model;
-        let _ = self.reader.input(input, &mut |contact| {
+        let mut moved = false;
+        let shown = (self.model.knob(), self.model.touches(&[]).buttons);
+        let (model, fingers) = (&mut self.model, &mut self.fingers);
+        let reported = &mut self.reported;
+        let shape = *self.layout.shape();
+        let _ = self.reader.input(input, &mut |frame| {
+            if let Shape::Pad(pad) = shape {
+                *reported = Instant::now();
+                last_contact = frame.first.or(last_contact);
+                if model.mode() == Mode::Joystick {
+                    fingers.frame(frame.contacts, |at| pad.places.area_at(at, frame.size));
+                    let state = model.fingers(fingers.all(), frame.size, Instant::now());
+                    trace!(target: "stick", fingers = ?fingers.all(), ?state, "update");
+                    moved |= fingers.changed();
+                    for finger in fingers.all().iter().filter(|f| f.phase != Phase::Down) {
+                        debug!(target: "stick", id = finger.id, job = ?finger.job, x_mm = finger.at.x, y_mm = finger.at.y, "{:?}", finger.phase);
+                    }
+                    latest = state.or(latest);
+                }
+                return ControlFlow::Continue(());
+            }
+            let Some(contact) = frame.first else {
+                return ControlFlow::Continue(());
+            };
             last_contact = Some(contact);
             if let Some(state) = model.contact(contact) {
                 trace!(target: "stick", ?contact, ?state, "update");
@@ -617,22 +784,26 @@ impl State {
             read: started.elapsed(),
             ..Timing::default()
         };
+        if self.model.release_pending() {
+            // SAFETY: a plain call on a window this thread owns.
+            unsafe { SetTimer(Some(self.window), RELEASE_TIMER, RELEASE_EVERY_MS, None) };
+        }
         let Some(state) = latest else {
             return (last_contact, timing);
         };
-        let sending = Instant::now();
-        if let Err(err) = self.pad.send(state) {
-            error!(target: "controller", "{err}");
-            self.leave_joystick_mode("the virtual controller failed");
-            return (last_contact, timing);
+        // A resting finger is reported all the time, but looks the same.
+        if moved || shown != (self.model.knob(), self.model.touches(&[]).buttons) {
+            self.stale_since.get_or_insert_with(Instant::now);
         }
-        timing.send = Some(sending.elapsed());
-        self.stale_since.get_or_insert_with(Instant::now);
+        let sending = Instant::now();
+        if self.send(state) {
+            timing.send = Some(sending.elapsed());
+        }
         (last_contact, timing)
     }
 
     fn rescale(&mut self, scale: f32) {
-        let layout = Layout::new(self.layout.joystick_side(), scale);
+        let layout = self.layout.rescaled(scale);
         match Surface::new(layout.width(), layout.height()) {
             Ok(surface) => {
                 info!(target: "overlay", scale, "display scaling changed");
@@ -656,12 +827,50 @@ impl State {
         self.stale_since = None;
         self.painted = started;
         let (mode, knob) = (self.model.mode(), self.model.knob());
-        self.painter.paint(&mut self.surface.canvas(), mode, knob);
+        let touches = self.model.touches(self.fingers.all());
+        self.painter
+            .paint(&mut self.surface.canvas(), mode, knob, &touches);
         let painted = Instant::now();
-        if let Err(err) = self.surface.present(self.window, self.opacity.alpha(), at) {
+        if let Err(err) = self
+            .surface
+            .present(self.window, self.saved.opacity.alpha(), at)
+        {
             debug!(target: "overlay", "{err}");
         }
         (painted - started, painted.elapsed())
+    }
+}
+
+/// How the finger moves the stick, and for action RPGs, the pad.
+fn controls_for(
+    config: &Config,
+    options: Options,
+    pad_size: PadSize,
+) -> (StickSettings, Option<(Pad, Press)>) {
+    if is_action_rpg(config, options) {
+        let settings = &config.action_rpg;
+        let pad = settings.pad(pad_size);
+        (settings.stick, Some((pad, settings.press)))
+    } else {
+        (config.stick, None)
+    }
+}
+
+fn is_action_rpg(config: &Config, options: Options) -> bool {
+    options.show_pad || config.game_type == GameType::ActionRpg
+}
+
+fn layout_for(
+    config: &Config,
+    options: Options,
+    saved: &WindowState,
+    pad_size: PadSize,
+    scale: f32,
+) -> Layout {
+    if is_action_rpg(config, options) {
+        Layout::pad(config.action_rpg.pad(pad_size), saved.pad_width, scale)
+    } else {
+        Layout::new(saved.joystick_side, scale)
     }
 }
 
@@ -727,6 +936,7 @@ fn handle(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> Option<
         }
         WM_TIMER if wparam.0 == CAGE_TIMER => with_state(State::cage_tick).map(|()| 0),
         WM_TIMER if wparam.0 == HEARTBEAT_TIMER => with_state(State::tick).map(|()| 0),
+        WM_TIMER if wparam.0 == RELEASE_TIMER => with_state(State::release_tick).map(|()| 0),
         WM_TIMER if wparam.0 == RESIZE_TIMER => with_state(State::resize_tick).map(|()| 0),
         WM_MOVING => {
             // A window that is never activated does not follow the cursor

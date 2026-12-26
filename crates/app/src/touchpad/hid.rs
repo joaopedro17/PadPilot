@@ -19,6 +19,7 @@ const PAGE_GENERIC_DESKTOP: u16 = 0x01;
 const USAGE_X: u16 = 0x30;
 const USAGE_Y: u16 = 0x31;
 const USAGE_TIP_SWITCH: u16 = 0x42;
+const USAGE_CONFIDENCE: u16 = 0x47;
 const USAGE_CONTACT_ID: u16 = 0x51;
 const USAGE_CONTACT_COUNT: u16 = 0x54;
 
@@ -110,9 +111,11 @@ impl Layout {
             let id = self
                 .value(report, PAGE_DIGITIZER, link, USAGE_CONTACT_ID)
                 .unwrap_or(index as u32);
+            let (tip, confident) = self.switches(report, link);
             slots.push(RawContact {
                 id,
-                tip: self.tip_switch(report, link),
+                tip,
+                palm: !confident,
                 position: self.scale.point(x, y),
             });
         }
@@ -144,7 +147,8 @@ impl Layout {
         (status == HIDP_STATUS_SUCCESS).then_some(value)
     }
 
-    fn tip_switch(&self, report: &mut [u8], link: u16) -> bool {
+    /// Whether the slot's tip switch and confidence bit are set.
+    fn switches(&self, report: &mut [u8], link: u16) -> (bool, bool) {
         let mut pressed = [0u16; 8];
         let mut count = pressed.len() as u32;
         // SAFETY: as in `value`; `pressed` has room for `count` usages.
@@ -159,7 +163,14 @@ impl Layout {
                 report,
             )
         };
-        status == HIDP_STATUS_SUCCESS && pressed[..count as usize].contains(&USAGE_TIP_SWITCH)
+        if status != HIDP_STATUS_SUCCESS {
+            return (false, false);
+        }
+        let set = &pressed[..count as usize];
+        (
+            set.contains(&USAGE_TIP_SWITCH),
+            set.contains(&USAGE_CONFIDENCE),
+        )
     }
 }
 

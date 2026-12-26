@@ -4,7 +4,9 @@
 
 use serde::Deserialize;
 
-use crate::overlay::layout::{DEFAULT_JOYSTICK_SIDE, MIN_JOYSTICK_SIDE};
+use crate::overlay::layout::{
+    DEFAULT_JOYSTICK_SIDE, DEFAULT_PAD_WIDTH, Layout, MIN_JOYSTICK_SIDE, MIN_PAD_WIDTH, Shape,
+};
 
 /// How opaque the whole window is. Never below [`Opacity::MIN`], so the
 /// window cannot become invisible.
@@ -49,8 +51,9 @@ impl Opacity {
 pub struct WindowState {
     /// Top-left corner on screen; `None`: the default corner.
     pub position: Option<(i32, i32)>,
-    /// At 100% display scaling.
+    /// At 100% display scaling, as is the pad's width.
     pub joystick_side: f32,
+    pub pad_width: f32,
     pub opacity: Opacity,
 }
 
@@ -59,6 +62,7 @@ impl Default for WindowState {
         Self {
             position: None,
             joystick_side: DEFAULT_JOYSTICK_SIDE,
+            pad_width: DEFAULT_PAD_WIDTH,
             opacity: Opacity::FULL,
         }
     }
@@ -69,14 +73,23 @@ impl WindowState {
         let Ok(file) = toml::from_str::<File>(text) else {
             return Self::default();
         };
-        let joystick_side = match file.joystick_side {
-            Some(side) if !side.is_nan() => side.max(MIN_JOYSTICK_SIDE),
-            _ => DEFAULT_JOYSTICK_SIDE,
+        let size = |saved: Option<f32>, min: f32, default: f32| match saved {
+            Some(size) if !size.is_nan() => size.max(min),
+            _ => default,
         };
         Self {
             position: file.x.zip(file.y),
-            joystick_side,
+            joystick_side: size(file.joystick_side, MIN_JOYSTICK_SIDE, DEFAULT_JOYSTICK_SIDE),
+            pad_width: size(file.pad_width, MIN_PAD_WIDTH, DEFAULT_PAD_WIDTH),
             opacity: file.opacity.map_or(Opacity::FULL, Opacity::new),
+        }
+    }
+
+    /// Remembers the size of the layout's shape; the other shape keeps its own.
+    pub fn keep_size(&mut self, layout: &Layout) {
+        match layout.shape() {
+            Shape::Joystick => self.joystick_side = layout.size(),
+            Shape::Pad(_) => self.pad_width = layout.size(),
         }
     }
 
@@ -87,8 +100,9 @@ impl WindowState {
             .unwrap_or_default();
         format!(
             "# Saved by PadPilot: where the window is, its size and opacity.\n\
-             {position}joystick_side = {}\nopacity = {}\n",
+             {position}joystick_side = {}\npad_width = {}\nopacity = {}\n",
             self.joystick_side,
+            self.pad_width,
             self.opacity.value()
         )
     }
@@ -101,5 +115,6 @@ struct File {
     x: Option<i32>,
     y: Option<i32>,
     joystick_side: Option<f32>,
+    pad_width: Option<f32>,
     opacity: Option<f32>,
 }

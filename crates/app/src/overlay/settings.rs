@@ -7,6 +7,7 @@ use std::process::{Child, ChildStdin};
 use std::sync::mpsc;
 
 use padpilot_core::config::SHOW_SETTINGS;
+use padpilot_core::touchpad::PadSize;
 use tracing::{error, info};
 use windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
 
@@ -21,7 +22,8 @@ pub struct SettingsWindow {
 }
 
 impl SettingsWindow {
-    pub fn new() -> Self {
+    /// `pad` is the touchpad the window draws.
+    pub fn new(pad: PadSize) -> Self {
         let (clicks, clicked) = mpsc::channel();
         std::thread::spawn(move || {
             // Dropping it closes the window's input, which closes the window.
@@ -31,7 +33,7 @@ impl SettingsWindow {
                     info!(target: "overlay", "settings window brought to the front");
                     continue;
                 }
-                open = Program::start()
+                open = Program::start(pad)
                     .inspect_err(
                         |err| error!(target: "overlay", "cannot open the settings window: {err}"),
                     )
@@ -53,8 +55,9 @@ struct Program {
 }
 
 impl Program {
-    fn start() -> Result<Self, Error> {
-        let (child, pipe) = super::helper::start(EXE, &["--from-joystick"])?;
+    fn start(pad: PadSize) -> Result<Self, Error> {
+        let size = format!("--pad={}x{}", pad.width_mm, pad.height_mm);
+        let (child, pipe) = super::helper::start(EXE, &["--from-joystick", &size])?;
         info!(target: "overlay", pid = child.id(), "settings window started");
         let program = Self { child, pipe };
         program.allow_to_front();

@@ -1,4 +1,7 @@
-use padpilot_core::overlay::layout::DEFAULT_JOYSTICK_SIDE;
+use padpilot_core::fingers::{ButtonLine, Side};
+use padpilot_core::gamepad::PadButton;
+use padpilot_core::overlay::layout::{DEFAULT_JOYSTICK_SIDE, DEFAULT_PAD_WIDTH, Layout, Pad};
+use padpilot_core::touchpad::PadSize;
 use padpilot_core::window_state::{Opacity, WindowState};
 
 #[test]
@@ -6,6 +9,7 @@ fn a_first_start_has_no_position_the_default_size_and_full_opacity() {
     let state = WindowState::default();
     assert_eq!(state.position, None);
     assert_eq!(state.joystick_side, DEFAULT_JOYSTICK_SIDE);
+    assert_eq!(state.pad_width, DEFAULT_PAD_WIDTH);
     assert_eq!(state.opacity, Opacity::FULL);
 }
 
@@ -14,9 +18,45 @@ fn what_is_saved_comes_back() {
     let state = WindowState {
         position: Some((-1200, 340)),
         joystick_side: 312.5,
+        pad_width: 480.5,
         opacity: Opacity::new(0.6),
     };
     assert_eq!(WindowState::parse(&state.to_toml()), state);
+}
+
+#[test]
+fn each_window_shape_keeps_its_own_size() {
+    let size = PadSize {
+        width_mm: 120.0,
+        height_mm: 75.0,
+    };
+    let pad = Pad {
+        size,
+        places: ButtonLine {
+            side: Side::Left,
+            buttons: 6,
+            width_mm: 16.0,
+            bigger: None,
+        }
+        .places(size),
+        labels: PadButton::DEFAULT_LINE,
+    };
+    let mut state = WindowState::default();
+    state.keep_size(&Layout::pad(pad, 500.0, 1.0));
+    assert_eq!(state.joystick_side, DEFAULT_JOYSTICK_SIDE);
+    state.keep_size(&Layout::new(300.0, 1.0));
+    assert_eq!((state.joystick_side, state.pad_width), (300.0, 500.0));
+}
+
+#[test]
+fn a_file_from_before_the_pad_keeps_its_size_and_gives_the_pad_the_default() {
+    let state = WindowState::parse("x = 1\ny = 2\njoystick_side = 300\nopacity = 0.6\n");
+    assert_eq!(
+        (state.joystick_side, state.pad_width),
+        (300.0, DEFAULT_PAD_WIDTH)
+    );
+    let state = WindowState::parse("pad_width = 5\n");
+    assert_eq!(state.pad_width, 240.0);
 }
 
 #[test]

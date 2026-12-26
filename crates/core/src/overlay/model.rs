@@ -1,9 +1,17 @@
 //! How the window reacts: normal mode (move it, use its buttons) and
 //! joystick mode (the touchpad drives the stick, everything else is ignored).
 
-use super::layout::{Button, Region};
-use crate::gamepad::{GamepadState, racing_state};
+use std::time::Instant;
+
+use super::layout::{Button, Pad, Region};
+use super::paint::{Light, Touches};
+use crate::action_rpg::Press;
+use crate::fingers::{Finger, Job, Phase};
+use crate::gamepad::{GamepadState, PadButton, action_rpg_state, racing_state};
+use crate::presses::Presses;
 use crate::stick::{Contact, Deflection, Stick, StickSettings};
+use crate::taps::Taps;
+use crate::touchpad::PadSize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -36,6 +44,9 @@ pub enum Command {
 pub struct Overlay {
     mode: Mode,
     stick: Stick,
+    /// In action RPGs: the pad and what is pressed on it.
+    pad: Option<(Pad, Presses)>,
+    taps: Taps,
 }
 
 impl Overlay {
@@ -43,6 +54,8 @@ impl Overlay {
         Self {
             mode: Mode::Normal,
             stick: Stick::new(settings),
+            pad: None,
+            taps: Taps::default(),
         }
     }
 
@@ -65,16 +78,24 @@ impl Overlay {
 
     /// Right-clicking the joystick switches mode. Returns the new mode. The
     /// stick is centered on the way in and on the way out.
-    pub fn right_click(&mut self, region: Region) -> Option<Mode> {
-        if region != Region::Joystick {
+    ///
+    /// In an action RPG, a right-click that comes from playing is ignored.
+    pub fn right_click(&mut self, region: Region, now: Instant) -> Option<Mode> {
+        if region != Region::Joystick || self.is_from_playing(now) {
             return None;
         }
         self.mode = match self.mode {
             Mode::Normal => Mode::Joystick,
             Mode::Joystick => Mode::Normal,
         };
-        self.stick.reset();
+        self.release();
         Some(self.mode)
+    }
+
+    /// Whether a right-click now comes from playing an action RPG, and not
+    /// from someone who wants to leave. Racing has no such right-clicks.
+    pub fn is_from_playing(&self, now: Instant) -> bool {
+        self.mode == Mode::Joystick && self.pad.is_some() && self.taps.are_playing(now)
     }
 
     /// New settings, from the next finger movement on.
@@ -82,11 +103,28 @@ impl Overlay {
         self.stick.set_settings(settings);
     }
 
+    /// The pad and how its buttons are pressed, for action RPGs; `None` for
+    /// racing. A change releases every button.
+    pub fn set_pad(&mut self, pad: Option<(Pad, Press)>) {
+        let current = self.pad.as_ref();
+        if current.map(|(pad, presses)| (*pad, presses.press())) != pad {
+            self.pad = pad.map(|(pad, press)| (pad, Presses::new(press)));
+        }
+    }
+
+    fn release(&mut self) {
+        self.stick.reset();
+        self.taps = Taps::default();
+        if let Some((_, presses)) = &mut self.pad {
+            *presses = Presses::new(presses.press());
+        }
+    }
+
     /// Leaves joystick mode whatever the reason. Returns whether it was on.
     pub fn leave_joystick_mode(&mut self) -> bool {
         let was_on = self.mode == Mode::Joystick;
         self.mode = Mode::Normal;
-        self.stick.reset();
+        self.release();
         was_on
     }
 
@@ -118,5 +156,84 @@ impl Overlay {
         }
         self.stick.apply(contact);
         Some(racing_state(self.stick.output()))
+    }
+
+    /// Feeds one frame of fingers to an action RPG's pad. Returns what the
+    /// controller should report; `None` in normal mode and for racing.
+    pub fn fingers(
+        &mut self,
+        fingers: &[Finger],
+        size: PadSize,
+        now: Instant,
+    ) -> Option<GamepadState> {
+        if self.mode == Mode::Normal {
+            return None;
+        }
+        let (pad, presses) = self.pad.as_mut()?;
+        self.taps.frame(fingers, now);
+        presses.frame(fingers, now, |at| pad.places.area_at(at, size));
+        for finger in fingers.iter().filter(|f| f.job == Job::Character) {
+            if finger.phase == Phase::Landed {
+                // Also stops a character that was left running.
+                self.stick.reset();
+            }
+            self.stick.apply(match finger.phase {
+                Phase::Lifted => Contact::Lifted,
+                Phase::Landed | Phase::Down => Contact::Touching(finger.at),
+            });
+        }
+        self.pad_state()
+    }
+
+    /// Releases the buttons of short taps in time. Returns what the
+    /// controller should report when that changed.
+    pub fn tick(&mut self, now: Instant) -> Option<GamepadState> {
+        let (_, presses) = self.pad.as_mut()?;
+        if !presses.expire(now) {
+            return None;
+        }
+        self.pad_state()
+    }
+
+    /// Whether [`Self::tick`] has a button to release soon.
+    pub fn release_pending(&self) -> bool {
+        self.pad
+            .as_ref()
+            .is_some_and(|(_, presses)| presses.release_pending())
+    }
+
+    /// What the pad shows for these fingers.
+    pub fn touches<'a>(&self, fingers: &'a [Finger]) -> Touches<'a> {
+        Touches {
+            fingers,
+            buttons: self
+                .pad
+                .as_ref()
+                .map(|(_, presses)| presses.lights())
+                .unwrap_or_default(),
+        }
+    }
+
+    /// The latest touches, for the log.
+    pub fn taps(&self) -> &Taps {
+        &self.taps
+    }
+
+    /// The names of the buttons shown this way, for the log.
+    pub fn buttons(&self, light: Light) -> Vec<&'static str> {
+        self.buttons_with(light).map(PadButton::name).collect()
+    }
+
+    fn buttons_with(&self, light: Light) -> impl Iterator<Item = PadButton> {
+        self.pad
+            .iter()
+            .flat_map(|(pad, presses)| pad.labels.into_iter().zip(presses.lights()))
+            .filter_map(move |(label, shown)| (shown == light).then_some(label))
+    }
+
+    fn pad_state(&self) -> Option<GamepadState> {
+        self.pad.as_ref()?;
+        let pressed = self.buttons_with(Light::Pressed);
+        Some(action_rpg_state(self.stick.output(), pressed))
     }
 }

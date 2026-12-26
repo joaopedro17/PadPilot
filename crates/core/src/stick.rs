@@ -70,6 +70,7 @@ impl Deflection {
 pub enum SettingsError {
     FullTravel,
     DeadZone,
+    Acceleration,
 }
 
 /// `full_travel`: finger travel for full deflection, in the unit of [`Point`].
@@ -79,6 +80,7 @@ pub struct StickSettings {
     lift_behavior: LiftBehavior,
     full_travel: f32,
     dead_zone: f32,
+    acceleration: f32,
 }
 
 impl StickSettings {
@@ -97,7 +99,24 @@ impl StickSettings {
             lift_behavior,
             full_travel,
             dead_zone,
+            acceleration: 0.0,
         })
+    }
+
+    /// From 0, none, to 1: a millimeter then counts double at 1 mm from the
+    /// center, triple at 2 mm, and so on.
+    pub fn with_acceleration(self, acceleration: f32) -> Result<Self, SettingsError> {
+        if !(0.0..=1.0).contains(&acceleration) {
+            return Err(SettingsError::Acceleration);
+        }
+        Ok(Self {
+            acceleration,
+            ..self
+        })
+    }
+
+    pub fn acceleration(&self) -> f32 {
+        self.acceleration
     }
 
     pub fn lift_behavior(&self) -> LiftBehavior {
@@ -125,6 +144,7 @@ impl Default for StickSettings {
             lift_behavior: LiftBehavior::ReturnToCenter,
             full_travel: DEFAULT_FULL_TRAVEL,
             dead_zone: DEFAULT_DEAD_ZONE,
+            acceleration: 0.0,
         }
     }
 }
@@ -151,11 +171,7 @@ impl Stick {
         match contact {
             Contact::Touching(now) => {
                 if let Some(before) = self.finger {
-                    let travel = self.settings.full_travel;
-                    self.position = Deflection::new(
-                        self.position.x + (now.x - before.x) / travel,
-                        self.position.y - (now.y - before.y) / travel,
-                    );
+                    self.slide(now.x - before.x, before.y - now.y);
                 }
                 self.finger = Some(now);
             }
@@ -166,6 +182,35 @@ impl Stick {
                 }
             }
         }
+    }
+
+    /// Moves the stick by a finger movement in millimeters, up positive.
+    fn slide(&mut self, right: f32, up: f32) {
+        let travel = self.settings.full_travel;
+        let acceleration = self.settings.acceleration;
+        if acceleration == 0.0 {
+            self.position = Deflection::new(
+                self.position.x + right / travel,
+                self.position.y + up / travel,
+            );
+            return;
+        }
+        // At `reach` mm from the center, the stick is pushed by
+        // (reach + acceleration * reach^2 / 2) / travel. Going back from the
+        // push to the reach makes the way there, and its steps, irrelevant.
+        let push = self.position.length();
+        let per_push = if push > 0.0 {
+            let reach = ((1.0 + 2.0 * acceleration * push * travel).sqrt() - 1.0) / acceleration;
+            reach / push
+        } else {
+            0.0
+        };
+        let (x, y) = (
+            self.position.x * per_push + right,
+            self.position.y * per_push + up,
+        );
+        let factor = (1.0 + acceleration * x.hypot(y) / 2.0) / travel;
+        self.position = Deflection::new(x * factor, y * factor);
     }
 
     /// Takes effect from the next movement; the stick stays where it is.

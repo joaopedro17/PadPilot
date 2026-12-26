@@ -27,11 +27,35 @@ pub fn logs_dir() -> PathBuf {
 }
 
 /// `%APPDATA%\PadPilot`: the user's settings and the saved window state.
+/// A build being tested has its own folder next to it.
 pub fn settings_dir() -> PathBuf {
+    let exe = std::env::current_exe().unwrap_or_default();
+    roaming_dir().join(settings_folder(&exe))
+}
+
+/// The settings of the released PadPilot on this computer, for a build being
+/// tested to start from. `None` when this is not such a build.
+pub fn released_config_path() -> Option<PathBuf> {
+    let released = roaming_dir().join(RELEASED);
+    (settings_dir() != released).then(|| released.join("config.toml"))
+}
+
+fn roaming_dir() -> PathBuf {
     std::env::var_os("APPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir)
-        .join("PadPilot")
+}
+
+const RELEASED: &str = "PadPilot";
+
+/// A released PadPilot rejects settings it does not know, so a program still
+/// in cargo's `target` folder must not write into the released one's file.
+pub fn settings_folder(exe: &Path) -> &'static str {
+    if exe.components().any(|part| part.as_os_str() == "target") {
+        "PadPilot test"
+    } else {
+        RELEASED
+    }
 }
 
 /// The user's settings file.

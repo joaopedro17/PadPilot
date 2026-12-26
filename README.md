@@ -2,7 +2,7 @@
 
 # PadPilot
 
-**An accessibility tool for playing racing games with a laptop touchpad.**
+**An accessibility tool for playing racing games and action RPGs with a laptop touchpad.**
 
 PadPilot is for people with a limited range of motion: people who use the whole computer
 through a laptop's touchpad and cannot hold a controller, reach a keyboard for long, or
@@ -10,10 +10,17 @@ make large movements, whether from a disability they were born with or one that 
 over time. Games are a big part of many people's lives, and losing the ability to play
 should not be the price of losing some movement.
 
-PadPilot puts a small joystick on the screen. Right-click it, and small finger movements
-on the touchpad become an analog stick that the game sees as an ordinary Xbox controller:
-slide up for throttle, down for brake, sideways to steer. How far the finger has to travel
-is adjustable, so even a very small range of motion can reach full throttle and full lock.
+PadPilot puts a small window on the screen. Right-click it, and small finger movements on
+the touchpad become an ordinary Xbox controller for the game. There are two game types:
+
+- **Racing** (made for Forza Horizon): slide up for throttle, down for brake, sideways to
+  steer.
+- **Action RPG** (for games like Path of Exile 2): one finger runs the character in any
+  direction, and buttons on the touchpad, in a line or wherever you put them, press the
+  controller's buttons.
+
+How far the finger has to travel is adjustable, so even a very small range of motion can
+reach full throttle, full lock or full running speed.
 
 ## What you need
 
@@ -23,7 +30,7 @@ is adjustable, so even a very small range of motion can reach full throttle and 
   download `ViGEmBus_1.21.442_x64_x86_arm64.exe` from
   [its releases page](https://github.com/nefarius/ViGEmBus/releases) and install it once.
 - A game that supports an Xbox controller. Run it in **borderless windowed** mode:
-  exclusive fullscreen can hide the joystick.
+  exclusive fullscreen can hide PadPilot's window.
 
 ## Getting started
 
@@ -36,7 +43,11 @@ otherwise Windows may ask for confirmation for each of the three programs. If Sm
 says "Windows protected your PC", choose **More info → Run anyway**. The very first start
 can also take a moment while Windows checks the new files.
 
-Start `padpilot.exe`. The joystick appears in the bottom-right corner of the screen.
+Start `padpilot.exe`. The joystick appears in the bottom-right corner of the screen. It
+starts as Racing; for the other game type, open **settings** from the title bar and choose
+**Action RPG**.
+
+### Racing
 
 1. Start the game and click into it.
 2. **Right-click the joystick.** The ring turns blue and the cursor stays on the
@@ -54,13 +65,33 @@ Start `padpilot.exe`. The joystick appears in the bottom-right corner of the scr
 On the ring's edge you always get full input: throttle (or brake) stays at 100% while you
 steer, up to the diagonal, and steering reaches full lock from the diagonal on.
 
+### Action RPG
+
+The window takes the shape of your touchpad and shows your fingers on it, so you can see
+where the buttons are.
+
+1. Start the game and click into it.
+2. **Right-click the window.** Its border turns blue: this is joystick mode.
+3. Put a finger anywhere outside the buttons and slide. Where it lands is the
+   center; the blue line shows where the character runs and how hard. Lift it to stop.
+4. Touch the buttons with another finger, while the character keeps running.
+5. To leave, **lift every finger**, then right-click with a **two-finger tap away from the
+   buttons**.
+
+If two fingers at a time are hard, choose **Keep running** in the settings. The character
+goes on when you lift, so the same finger can press a button; touch outside the buttons to stop.
+
+There are 3 to 6 buttons, and each can be any of these: A, B, X, Y, LB, RB, LT, RT
+and the four directions of the D-pad. What each one does is up to the game. One
+touch is one button press: PadPilot has no macros and no automatic repeat.
+
 ## The window
 
 In normal mode (ring not blue):
 
 - **Move** it by dragging the title bar ("tap twice and drag" works).
 - **Resize** it with the handle in the bottom-right corner, or by scrolling with two
-  fingers over the joystick. It always stays square.
+  fingers over the middle. It keeps its shape.
 - The title bar buttons: **opacity** (each click steps 100% → 80% → … → 20% → 100%;
   it never gets invisible), **settings**, **minimize**, **close**.
 
@@ -72,7 +103,9 @@ clicks are ignored, so a stray tap cannot close or move it.
 
 A locked cursor or a stuck throttle with no way out would be the worst failure, so:
 
-- **Right-click** always leaves joystick mode.
+- **Right-click** always leaves joystick mode in Racing. In Action RPG, **lift every finger
+  first**, then right-click with a two-finger tap away from the buttons: taps made while
+  playing also reach Windows as right-clicks, so those are ignored.
 - Joystick mode also ends by itself when **the game closes or another window comes to the
   front** (for example the Windows key). The controller returns to neutral.
 - A **watchdog** runs next to PadPilot. If PadPilot stops responding for a second (or
@@ -85,19 +118,41 @@ A locked cursor or a stuck throttle with no way out would be the worst failure, 
 
 ## Settings
 
-The settings button opens a window with sliders and buttons (no typing needed). Changes
-apply to the joystick at once, even while driving:
+The settings button opens a window with pictures, sliders and buttons (no typing needed).
+Changes apply at once, even while playing; only changing the game type or its buttons ends
+joystick mode.
+
+For both game types, each with its own values:
 
 - **Sensitivity**: how far the finger moves for full deflection (default 10 mm; smaller
   is sharper).
 - **Dead zone**: the part around the center that does nothing (default 5%).
-- **When you lift your finger**: spring back to the center, or hold the position like
-  cruise control.
-- **Log detail**, a button to **open the logs folder**, and **restore defaults**.
+- **When you lift your finger**: spring back to the center (stop), or hold the position like
+  cruise control (keep running).
+
+For Action RPG only:
+
+- **Where the buttons are**: in a line along one edge of the touchpad, or **Free**.
+  - In a line, you choose the edge, how many buttons, how wide, and a bigger A button.
+  - With Free, click a button in the picture and then its new place, and give each one its
+    own size. Buttons cannot overlap, and enough space always stays free to run the
+    character and to leave joystick mode.
+- **What each button does**: click it in the picture and choose.
+- **How to press a button**: a single tap, a double tap against presses by accident, or
+  sliding over the buttons and lifting on the one you want.
+- **Acceleration**: the further the finger slides, the more each millimeter counts, so a
+  short slide reaches full speed (default off).
+
+**Profiles** keep up to six setups, for example one for each game or character. Each has its
+own game type, buttons and feel, and shows a picture of itself. Click one to use it; every
+change you make is kept in the one you are using, so use **Copy this one** before trying
+something new.
+
+And also **Log detail**, a button to **open the logs folder**, and **restore defaults**.
 
 The settings live in `%APPDATA%\PadPilot\config.toml`, which explains each value and can
-also be edited by hand. The window's place, size and opacity are in `window.toml` next to
-it.
+also be edited by hand. Next to it, `profiles.toml` holds the profiles, and `window.toml`
+the window's place, size and opacity.
 
 ## Logs
 
@@ -125,8 +180,8 @@ painting code; `cargo run -p padpilot-core --example icon` regenerates `assets/`
 
 | Crate | What it does |
 |---|---|
-| `crates/core` | Stick, controller mapping, touchpad decoding, window layout and drawing, settings. No Windows code, so it is tested anywhere. |
-| `crates/app` | `padpilot.exe`: touchpad input, the virtual controller, the joystick window. |
+| `crates/core` | Stick, buttons, controller mapping, touchpad decoding, window layout and drawing, settings. No Windows code, so it is tested anywhere. |
+| `crates/app` | `padpilot.exe`: touchpad input, the virtual controller, the on-screen window. |
 | `crates/watchdog` | `padpilot-watchdog.exe`: frees the cursor and ends a frozen PadPilot. |
 | `crates/settings` | `padpilot-settings.exe`: the settings window. |
 | `crates/logging` | Log files and where PadPilot keeps its files. |
@@ -145,16 +200,24 @@ kind of driver is also used by macro and cheating tools. So:
 - In competitive online games there is a small risk that the anti-cheat treats it as
   suspicious. Check the game's rules, and if in doubt, ask the game's support whether
   virtual controllers are allowed for accessibility.
+- **Path of Exile 2 is an online game.** Its rules allow one action in the game for each
+  thing you do yourself, and PadPilot is built that way. They say nothing about virtual
+  controllers, for or against, so the choice and the small risk to the account are yours.
 - Single-player and offline games are not affected by this.
 
 ## Known limitations
 
 - Windows only for now; the code keeps Windows parts separate so other systems can follow.
-- The controller mapping is fixed (made for Forza Horizon's defaults).
+- In Racing, the controller mapping is fixed (made for Forza Horizon's defaults).
+- In Action RPG, there is no right stick, so aiming is left to the game.
 - ViGEmBus is no longer developed. It works today, but a future Windows update could
   break it; the controller output is kept behind one interface so another driver can
   replace it.
-- An accidental right-click leaves joystick mode mid-race.
+- In Racing, an accidental right-click leaves joystick mode mid-race.
+- In Action RPG, a palm that the touchpad takes for a finger can press a button, or keep a
+  right-click from leaving joystick mode until it is lifted.
+- In Action RPG with a button in the touchpad's bottom-right corner, pressing
+  that corner does not leave joystick mode. Use a two-finger tap away from the buttons.
 
 ## Contributing
 
