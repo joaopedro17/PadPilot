@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use padpilot_core::action_rpg::{PadSettings, Press};
-use padpilot_core::fingers::{Fingers, Side};
+use padpilot_core::fingers::{Fingers, MAX_BUTTONS, Side};
 use padpilot_core::gamepad::{GamepadState, PadButton, action_rpg_state};
 use padpilot_core::overlay::layout::Region;
 use padpilot_core::overlay::model::{Mode, Overlay};
@@ -72,7 +72,7 @@ impl Game {
         self.overlay.right_click(Region::Joystick, now) == Some(Mode::Normal)
     }
 
-    fn lights(&self) -> [Light; 6] {
+    fn lights(&self) -> [Light; MAX_BUTTONS] {
         self.overlay.touches(self.fingers.all()).buttons
     }
 }
@@ -190,7 +190,7 @@ fn slide_and_lift_presses_the_button_the_finger_leaves_from() {
     // Leaving the line first cancels it.
     game.at(400, &[(1, 5.0, 5.0)]);
     game.at(410, &[(1, 60.0, 5.0)]);
-    assert_eq!(game.lights(), [Light::Off; 6]);
+    assert_eq!(game.lights(), [Light::Off; MAX_BUTTONS]);
     assert_eq!(game.at(420, &[]).buttons, 0);
 }
 
@@ -224,7 +224,7 @@ fn leaving_joystick_mode_releases_everything() {
     let mut game = Game::new(|_| {});
     game.at(0, &[(1, 60.0, 30.0), (2, 5.0, 25.0)]);
     game.overlay.leave_joystick_mode();
-    assert_eq!(game.lights(), [Light::Off; 6]);
+    assert_eq!(game.lights(), [Light::Off; MAX_BUTTONS]);
     assert_eq!(game.tick(500), None);
     let now = game.start + Duration::from_millis(600);
     assert_eq!(game.overlay.fingers(game.fingers.all(), SIZE, now), None);

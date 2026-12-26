@@ -2,6 +2,7 @@
 
 use serde::Deserialize;
 
+use crate::fingers::MAX_BUTTONS;
 use crate::stick::Deflection;
 
 /// The controller inputs PadPilot drives. `Default` is everything released.
@@ -70,8 +71,18 @@ impl PadButton {
     }
 
     /// From the top, or from the left. The most used ones are in the middle.
-    pub const DEFAULT_LINE: [Self; 6] =
-        [Self::Rb, Self::X, Self::A, Self::B, Self::DpadLeft, Self::Y];
+    pub const DEFAULT_LINE: [Self; MAX_BUTTONS] = [
+        Self::DpadRight,
+        Self::Lb,
+        Self::Rb,
+        Self::X,
+        Self::A,
+        Self::B,
+        Self::DpadLeft,
+        Self::Y,
+        Self::Rt,
+        Self::Lt,
+    ];
 }
 
 /// The controller buttons in the window's title bar.

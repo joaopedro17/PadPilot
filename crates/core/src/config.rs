@@ -4,8 +4,10 @@
 use serde::Deserialize;
 use toml_edit::{Array, DocumentMut, InlineTable, Item, Table, value};
 
-use crate::action_rpg::{BUTTONS, GameType, LINE_WIDTH_MM, PadSettings, Placement, Press};
-use crate::fingers::{MAX_BUTTONS, PadRect, Side};
+use crate::action_rpg::{
+    BUTTONS, GameType, LINE_WIDTH_MM, PadSettings, Placement, Press, full_line,
+};
+use crate::fingers::{PadRect, Side};
 use crate::free_buttons::{FreeButton, FreeButtons};
 use crate::gamepad::PadButton;
 use crate::profiles::MAX_PROFILES;
@@ -34,7 +36,8 @@ profile = 1
 placement = \"line\"
 # The edge of the touchpad with the buttons: \"left\", \"right\", \"top\" or \"bottom\".
 side = \"left\"
-# How many buttons, from 3 to 6, and how wide their line is, from 10 to 30.
+# How many buttons, from 3 to 10, and how wide their line is, from 10 to 30.
+# An edge that is too short for them shows fewer.
 buttons = 6
 line_width_mm = 16
 # Makes the button \"a\" larger than the others.
@@ -53,7 +56,7 @@ acceleration = 0
 # What each button does, from the top or from the left: \"a\", \"b\", \"x\", \"y\",
 # \"lb\", \"rb\", \"lt\", \"rt\", \"dpad_left\", \"dpad_right\",
 # \"dpad_up\" or \"dpad_down\". Fewer buttons use the ones in the middle.
-actions = [\"rb\", \"x\", \"a\", \"b\", \"dpad_left\", \"y\"]
+actions = [\"dpad_right\", \"lb\", \"rb\", \"x\", \"a\", \"b\", \"dpad_left\", \"y\", \"rt\", \"lt\"]
 
 [stick]
 # Sensitivity: how far your finger moves on the touchpad, in millimetres,
@@ -284,7 +287,7 @@ struct ActionRpgSection {
     full_travel_mm: f32,
     dead_zone: f32,
     acceleration: f32,
-    actions: [PadButton; MAX_BUTTONS],
+    actions: Vec<PadButton>,
 }
 
 #[derive(Deserialize)]
@@ -326,7 +329,7 @@ impl Default for ActionRpgSection {
             full_travel_mm: DEFAULT_FULL_TRAVEL,
             dead_zone: DEFAULT_DEAD_ZONE,
             acceleration: 0.0,
-            actions: defaults.actions,
+            actions: defaults.actions.to_vec(),
         }
     }
 }
@@ -350,6 +353,12 @@ impl ActionRpgSection {
             FreeButtons::new(&buttons)
                 .map_err(|problem| ConfigError(format!("[action_rpg] free {problem}")))
         });
+        let Some(actions) = full_line(&self.actions) else {
+            let max = BUTTONS.end();
+            return Err(ConfigError(format!(
+                "[action_rpg] actions must be {max} buttons"
+            )));
+        };
         Ok(PadSettings {
             placement: self.placement,
             free: free.transpose()?,
@@ -365,7 +374,7 @@ impl ActionRpgSection {
             )
             .and_then(|stick| stick.with_acceleration(self.acceleration))
             .map_err(|err| stick_error("action_rpg", err))?,
-            actions: self.actions,
+            actions,
         })
     }
 }

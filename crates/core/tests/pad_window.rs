@@ -1,6 +1,6 @@
 //! The window in the shape of the touchpad, for action RPGs.
 
-use padpilot_core::fingers::{Area, ButtonLine, Finger, Job, Phase, Side};
+use padpilot_core::fingers::{Area, ButtonLine, Finger, Job, MAX_BUTTONS, Phase, Side};
 use padpilot_core::gamepad::PadButton;
 use padpilot_core::overlay::layout::{Layout, Pad, Region};
 use padpilot_core::overlay::model::Mode;
@@ -339,7 +339,7 @@ fn every_button_shows_its_own_label() {
     for (i, one) in PadButton::ALL.into_iter().enumerate() {
         for other in &PadButton::ALL[i + 1..] {
             assert!(
-                blank_line([one; 6]) != blank_line([*other; 6]),
+                blank_line([one; MAX_BUTTONS]) != blank_line([*other; MAX_BUTTONS]),
                 "{one:?} {other:?}"
             );
         }

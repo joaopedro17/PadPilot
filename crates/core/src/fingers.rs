@@ -27,10 +27,10 @@ impl Side {
     }
 }
 
-pub const MAX_BUTTONS: usize = 6;
+pub const MAX_BUTTONS: usize = 10;
 
 /// How many ordinary buttons the bigger one counts as.
-const BIGGER: f32 = 1.6;
+pub(crate) const BIGGER: f32 = 1.6;
 
 /// One line of buttons along a whole edge of the touchpad.
 #[derive(Debug, Clone, Copy, PartialEq)]
