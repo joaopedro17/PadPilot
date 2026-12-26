@@ -81,7 +81,7 @@ where the buttons are.
 If two fingers at a time are hard, choose **Keep running** in the settings. The character
 goes on when you lift, so the same finger can press a button; touch outside the buttons to stop.
 
-There are 3 to 6 buttons, and each can be any of these: A, B, X, Y, LB, RB, LT, RT
+There are 3 to 10 buttons, and each can be any of these: A, B, X, Y, LB, RB, LT, RT
 and the four directions of the D-pad. What each one does is up to the game. One
 touch is one button press: PadPilot has no macros and no automatic repeat.
 
@@ -138,6 +138,7 @@ For Action RPG only:
 
 - **Where the buttons are**: in a line along one edge of the touchpad, or **Free**.
   - In a line, you choose the edge, how many buttons, how wide, and a bigger A button.
+    A short edge has room for fewer buttons than a long one.
   - With Free, click a button in the picture and then its new place, and give each one its
     own size. Buttons cannot overlap, and enough space always stays free to run the
     character and to leave joystick mode.
