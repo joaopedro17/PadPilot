@@ -117,7 +117,7 @@ fn the_whole_pad_takes_the_right_click_except_its_round_corners() {
     for (x, y) in [(0, 32), (359, 32), (0, 256), (0, 140), (180, 32)] {
         assert_eq!(l.region_at(x, y), Region::Outside, "({x}, {y})");
     }
-    assert_eq!(l.region_at(5, 5), Region::DragArea);
+    assert_eq!(l.region_at(100, 5), Region::DragArea);
     assert_eq!(l.region_at(350, 247), Region::ResizeHandle);
 }
 

@@ -52,13 +52,14 @@ use windows::Win32::UI::WindowsAndMessaging::{
     ClipCursor, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos,
     GetMessageW, GetSystemMetrics, GetWindowRect, HICON, HTCAPTION, HTCLIENT, HTTRANSPARENT,
     IDC_ARROW, IMAGE_ICON, IsIconic, KillTimer, LR_DEFAULTCOLOR, LoadCursorW, LoadIconW,
-    LoadImageW, MA_NOACTIVATE, MSG, PostQuitMessage, RegisterClassExW, SM_CXSMICON, SM_CYSMICON,
-    SM_SWAPBUTTON, SPI_GETWORKAREA, SW_MINIMIZE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOSIZE,
-    SWP_NOZORDER, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetTimer, SetWindowPos, ShowWindow,
-    SystemParametersInfoW, USER_DEFAULT_SCREEN_DPI, WM_ACTIVATE, WM_DESTROY, WM_DPICHANGED,
-    WM_EXITSIZEMOVE, WM_INPUT, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEWHEEL,
-    WM_MOVING, WM_NCHITTEST, WM_RBUTTONDOWN, WM_TIMER, WNDCLASSEXW, WS_EX_APPWINDOW, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_TOPMOST, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU,
+    LoadImageW, MA_NOACTIVATE, MSG, PostQuitMessage, RegisterClassExW, SIZE_MINIMIZED, SM_CXSMICON,
+    SM_CYSMICON, SM_SWAPBUTTON, SPI_GETWORKAREA, SW_MINIMIZE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
+    SWP_NOSIZE, SWP_NOZORDER, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetTimer, SetWindowPos,
+    ShowWindow, SystemParametersInfoW, USER_DEFAULT_SCREEN_DPI, WM_ACTIVATE, WM_CANCELMODE,
+    WM_CAPTURECHANGED, WM_DESTROY, WM_DPICHANGED, WM_EXITSIZEMOVE, WM_INPUT, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEWHEEL, WM_MOVING, WM_NCHITTEST, WM_RBUTTONDOWN,
+    WM_SIZE, WM_TIMER, WNDCLASSEXW, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WS_EX_TOPMOST, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU,
 };
 use windows::core::{PCWSTR, w};
 
@@ -114,6 +115,10 @@ const RESIZE_EVERY_MS: u32 = 16;
 /// While a short tap on a button waits to be released.
 const RELEASE_TIMER: usize = 4;
 const RELEASE_EVERY_MS: u32 = 10;
+/// While Menu or View is pressed, the mouse is polled this often, for the same
+/// reason: the button coming up outside the window is never reported.
+const MENU_TIMER: usize = 5;
+const MENU_EVERY_MS: u32 = 10;
 /// The window state is saved once it has stayed unchanged this long.
 const SAVE_AFTER: Duration = Duration::from_secs(1);
 /// One notch of a mouse wheel; touchpads scroll in smaller steps.
@@ -172,6 +177,7 @@ pub fn run(options: Options, config: Config) -> Result<(), Error> {
         logged: Default::default(),
         failsafe: Failsafe::start(),
         telemetry: None,
+        release_unsent: false,
         stale_since: None,
         painted: Instant::now(),
         watchdog,
@@ -280,6 +286,8 @@ struct State {
     joystick_since: Option<Instant>,
     /// The window in front when joystick mode started: the game.
     game: Option<HWND>,
+    /// The controller did not take the release of Menu or View yet.
+    release_unsent: bool,
     /// When the knob on screen stopped matching the stick; `None`: it matches.
     stale_since: Option<Instant>,
     painted: Instant,
@@ -325,6 +333,10 @@ impl State {
             self.end_resize();
             return None;
         }
+        if self.model.menu_up() {
+            self.menu_tick();
+            return None;
+        }
         let command = self.model.left_click(self.layout.region_at(x, y));
         if command == Some(Command::Settings) {
             self.settings_window.open();
@@ -340,14 +352,60 @@ impl State {
         command
     }
 
-    /// Pressing the handle starts resizing; the resize timer takes over.
+    /// Pressing Menu or View presses it on the controller, and pressing the
+    /// handle starts resizing; their timers take over.
     fn left_press(&mut self, x: i32, y: i32) {
-        if self.model.starts_resize(self.layout.region_at(x, y)) {
+        let region = self.layout.region_at(x, y);
+        if let Some(state) = self.model.menu_down(region, Instant::now()) {
+            debug!(target: "controller", button = ?self.model.menu_pressed(), "title bar button pressed");
+            self.send_menu(state);
+            // SAFETY: a plain call on a window this thread owns.
+            unsafe { SetTimer(Some(self.window), MENU_TIMER, MENU_EVERY_MS, None) };
+        }
+        if self.model.starts_resize(region) {
             self.resizing = Some((self.layout.width() - x, self.layout.height() - y));
             // SAFETY: a plain call on a window this thread owns.
             unsafe { SetTimer(Some(self.window), RESIZE_TIMER, RESIZE_EVERY_MS, None) };
             info!(target: "overlay", "resizing started");
         }
+    }
+
+    /// Runs while Menu or View is pressed, until it is let go.
+    fn menu_tick(&mut self) {
+        let held_over = left_button_down().then(|| {
+            let cursor = cursor_position();
+            self.region_on_screen(cursor.x, cursor.y)
+        });
+        if let Some(state) = self.model.menu_tick(held_over, Instant::now()) {
+            self.menu_released(state, "let go");
+        }
+    }
+
+    /// Releases Menu or View at once, whatever the mouse does.
+    fn release_menu(&mut self, reason: &str) {
+        if let Some(state) = self.model.release_menu() {
+            self.menu_released(state, reason);
+        }
+    }
+
+    fn menu_released(&mut self, state: GamepadState, reason: &str) {
+        debug!(target: "controller", reason, "title bar button released");
+        self.send_menu(state);
+        self.end_menu_timer();
+    }
+
+    fn end_menu_timer(&self) {
+        // SAFETY: a plain call; the timer may already be gone.
+        let _ = unsafe { KillTimer(Some(self.window), MENU_TIMER) };
+    }
+
+    /// A release the controller did not take is sent again on every heartbeat.
+    fn send_menu(&mut self, state: GamepadState) {
+        let sent = self.pad.send(state);
+        if let Err(err) = &sent {
+            error!(target: "controller", "{err}");
+        }
+        self.release_unsent = sent.is_err() && self.model.menu_pressed().is_none();
     }
 
     fn resize_tick(&mut self) {
@@ -443,6 +501,9 @@ impl State {
         if self.model.mode() == Mode::Joystick && self.caged.elapsed() >= CAGE_EVERY {
             self.cage_tick();
         }
+        if self.model.menu_pressed().is_some() {
+            self.menu_tick();
+        }
         if self.model.release_pending() {
             self.release_tick();
         }
@@ -517,6 +578,9 @@ impl State {
     fn tick(&mut self) {
         self.ticked = Instant::now();
         self.heartbeat();
+        if self.release_unsent {
+            self.release_unsent = self.pad.send(GamepadState::default()).is_err();
+        }
         if let Some(config) = self.config.changed() {
             self.apply(&config);
         }
@@ -542,6 +606,7 @@ impl State {
             return;
         }
         self.leave_joystick_mode("the game type or its buttons changed");
+        self.release_menu("the window changed shape");
         self.end_resize();
         let surface = match Surface::new(layout.width(), layout.height()) {
             Ok(surface) => surface,
@@ -585,6 +650,8 @@ impl State {
     }
 
     fn mode_changed(&mut self, mode: Mode) {
+        self.end_menu_timer();
+        self.release_unsent = false;
         self.fingers = Fingers::default();
         self.logged = Default::default();
         match mode {
@@ -937,7 +1004,16 @@ fn handle(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> Option<
         WM_TIMER if wparam.0 == CAGE_TIMER => with_state(State::cage_tick).map(|()| 0),
         WM_TIMER if wparam.0 == HEARTBEAT_TIMER => with_state(State::tick).map(|()| 0),
         WM_TIMER if wparam.0 == RELEASE_TIMER => with_state(State::release_tick).map(|()| 0),
+        WM_TIMER if wparam.0 == MENU_TIMER => with_state(State::menu_tick).map(|()| 0),
         WM_TIMER if wparam.0 == RESIZE_TIMER => with_state(State::resize_tick).map(|()| 0),
+        WM_SIZE if wparam.0 == SIZE_MINIMIZED as usize => {
+            with_state(|state| state.release_menu("the window was minimized"));
+            None
+        }
+        WM_CANCELMODE | WM_CAPTURECHANGED => {
+            with_state(|state| state.release_menu("the mouse was taken away"));
+            None
+        }
         WM_MOVING => {
             // A window that is never activated does not follow the cursor
             // while dragged unless it is moved by hand.
@@ -961,6 +1037,7 @@ fn handle(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> Option<
         WM_DESTROY => {
             with_state(|state| {
                 state.leave_joystick_mode("the window is closing");
+                state.release_menu("the window is closing");
                 // Saved now, while the window still has a place on screen.
                 state.save();
             });

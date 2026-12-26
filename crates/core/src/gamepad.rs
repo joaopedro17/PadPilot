@@ -74,6 +74,27 @@ impl PadButton {
         [Self::Rb, Self::X, Self::A, Self::B, Self::DpadLeft, Self::Y];
 }
 
+/// The controller buttons in the window's title bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MenuButton {
+    /// Start on older Xbox controllers.
+    Menu,
+    /// Back on older Xbox controllers.
+    View,
+}
+
+/// Only this button pressed, with the stick centered; `None`: everything released.
+pub fn menu_state(pressed: Option<MenuButton>) -> GamepadState {
+    GamepadState {
+        buttons: match pressed {
+            Some(MenuButton::Menu) => 0x0010,
+            Some(MenuButton::View) => 0x0020,
+            None => 0,
+        },
+        ..GamepadState::default()
+    }
+}
+
 /// Left/right steers, up is throttle, down is brake.
 ///
 /// The round stick is stretched onto a square, so the ring's edge is full

@@ -257,7 +257,7 @@ struct TitleBar {
     width: f32,
     height: f32,
     fade: f32,
-    buttons: [(Button, f32, f32); 4],
+    buttons: [(Button, f32, f32); Button::ALL.len()],
     button_size: f32,
 }
 
@@ -491,6 +491,18 @@ fn stroke((x, y): (f32, f32), from: (f32, f32), to: (f32, f32), half_width: f32)
 fn icon_distance(button: Button, x: f32, y: f32) -> f32 {
     let at = (x, y);
     match button {
+        // Three lines, as on the controller.
+        Button::Menu => [-4.0, 0.0, 4.0]
+            .map(|line| stroke(at, (-5.0, line), (5.0, line), 0.75))
+            .into_iter()
+            .fold(f32::INFINITY, f32::min),
+        // Two windows, one in front of the other, as on the controller.
+        Button::View => {
+            let front = rounded_box(x - 1.75, y - 1.75, 4.0, 3.25, 1.0);
+            let back = rounded_box(x + 1.75, y + 1.75, 4.0, 3.25, 1.0);
+            let hidden = 1.5 - front;
+            (front.abs() - 0.6).min((back.abs() - 0.6).max(hidden))
+        }
         Button::Close => stroke(at, (-4.5, -4.5), (4.5, 4.5), 0.75).min(stroke(
             at,
             (-4.5, 4.5),

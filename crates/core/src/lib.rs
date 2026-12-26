@@ -6,6 +6,7 @@ pub mod config;
 pub mod fingers;
 pub mod free_buttons;
 pub mod gamepad;
+mod menu_buttons;
 pub mod overlay;
 mod presses;
 pub mod profiles;
