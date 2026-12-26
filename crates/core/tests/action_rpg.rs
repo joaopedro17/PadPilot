@@ -1,6 +1,6 @@
 use padpilot_core::action_rpg::{GameType, PadSettings, Placement, Press};
 use padpilot_core::config::{Config, TEMPLATE};
-use padpilot_core::fingers::{Area, PadRect, Side};
+use padpilot_core::fingers::{Area, MAX_BUTTONS, PadRect, Side};
 use padpilot_core::free_buttons::{FreeButton, FreeButtons};
 use padpilot_core::gamepad::PadButton;
 use padpilot_core::stick::{LiftBehavior, Point, StickSettings};
@@ -13,6 +13,8 @@ const SIZE: PadSize = PadSize {
 
 fn labels(buttons: usize) -> Vec<PadButton> {
     let settings = PadSettings {
+        // The long edge has room for all of them.
+        side: Side::Top,
         buttons,
         ..PadSettings::default()
     };
@@ -65,6 +67,10 @@ fn changed() -> Config {
                 PadButton::DpadUp,
                 PadButton::DpadRight,
                 PadButton::DpadDown,
+                PadButton::A,
+                PadButton::B,
+                PadButton::X,
+                PadButton::Y,
             ],
         },
         ..Config::default()
@@ -107,7 +113,7 @@ fn every_choice_reads_back_from_the_template_and_from_an_old_file() {
     }
     for button in PadButton::ALL {
         let mut config = changed();
-        config.action_rpg.actions = [button; 6];
+        config.action_rpg.actions = [button; MAX_BUTTONS];
         let text = config.write_into(TEMPLATE);
         assert_eq!(Config::parse(&text).unwrap(), config, "{button:?}");
     }
@@ -117,7 +123,7 @@ fn every_choice_reads_back_from_the_template_and_from_an_old_file() {
 fn impossible_values_are_rejected_by_name() {
     for (setting, bad) in [
         ("buttons", "2"),
-        ("buttons", "7"),
+        ("buttons", "11"),
         ("line_width_mm", "9"),
         ("line_width_mm", "31"),
         ("line_width_mm", "nan"),
@@ -130,6 +136,10 @@ fn impossible_values_are_rejected_by_name() {
         ("acceleration", "-1"),
         ("press", "\"shake\""),
         ("actions", "[\"a\"]"),
+        (
+            "actions",
+            "[\"a\", \"b\", \"x\", \"y\", \"rb\", \"lb\", \"lt\"]",
+        ),
         ("actions", "[\"a\", \"b\", \"x\", \"y\", \"rb\", \"jump\"]"),
     ] {
         let err = Config::parse(&format!("[action_rpg]\n{setting} = {bad}\n")).unwrap_err();
@@ -144,6 +154,13 @@ fn impossible_values_are_rejected_by_name() {
 #[test]
 fn fewer_buttons_keep_the_ones_in_the_middle() {
     use PadButton::*;
+    assert_eq!(
+        labels(10),
+        [DpadRight, Lb, Rb, X, A, B, DpadLeft, Y, Rt, Lt]
+    );
+    assert_eq!(labels(9), [Lb, Rb, X, A, B, DpadLeft, Y, Rt, Lt]);
+    assert_eq!(labels(8), [Lb, Rb, X, A, B, DpadLeft, Y, Rt]);
+    assert_eq!(labels(7), [Rb, X, A, B, DpadLeft, Y, Rt]);
     assert_eq!(labels(6), [Rb, X, A, B, DpadLeft, Y]);
     assert_eq!(labels(5), [X, A, B, DpadLeft, Y]);
     assert_eq!(labels(4), [X, A, B, DpadLeft]);
@@ -170,9 +187,10 @@ fn assigning_an_action_already_on_the_line_swaps_the_two() {
     let mut settings = PadSettings::default();
     settings.assign(0, PadButton::A, SIZE);
     use PadButton::*;
-    assert_eq!(settings.actions, [A, X, Rb, B, DpadLeft, Y]);
+    let shown = |settings: &PadSettings| settings.pad(SIZE).labels[..6].to_vec();
+    assert_eq!(shown(&settings), [A, X, Rb, B, DpadLeft, Y]);
     settings.assign(0, PadButton::A, SIZE);
-    assert_eq!(settings.actions, [A, X, Rb, B, DpadLeft, Y]);
+    assert_eq!(shown(&settings), [A, X, Rb, B, DpadLeft, Y]);
 }
 
 #[test]
@@ -216,8 +234,60 @@ fn settings_from_before_the_plain_names_still_work() {
                actions = [\"life\", \"x\", \"a\", \"b\", \"rb\", \"y\"]\n";
     let config = Config::parse(old).unwrap();
     assert!(config.action_rpg.bigger_a);
-    assert_eq!(config.action_rpg.actions[0], PadButton::DpadLeft);
+    assert_eq!(config.action_rpg.pad(SIZE).labels[0], PadButton::DpadLeft);
     let text = config.write_into(old);
     assert_eq!(Config::parse(&text).unwrap(), config);
     assert!(!text.contains("life") && !text.contains("attack"), "{text}");
+}
+
+#[test]
+fn a_file_with_six_actions_keeps_them_and_gets_four_new_ones() {
+    use PadButton::*;
+    // From before there could be ten.
+    let old = "[action_rpg]\nbuttons = 6\n\
+               actions = [\"rb\", \"x\", \"a\", \"rt\", \"dpad_left\", \"lb\"]\n";
+    let mut config = Config::parse(old).unwrap();
+    assert_eq!(
+        config.action_rpg.pad(SIZE).labels[..6],
+        [Rb, X, A, Rt, DpadLeft, Lb]
+    );
+    // What the four usually do, unless one of the six already does it.
+    assert_eq!(
+        config.action_rpg.actions,
+        [DpadRight, B, Rb, X, A, Rt, DpadLeft, Lb, Y, Lt]
+    );
+    config.action_rpg.buttons = 10;
+    let text = config.write_into(old);
+    assert_eq!(Config::parse(&text).unwrap(), config);
+}
+
+#[test]
+fn a_line_has_no_more_buttons_than_a_finger_can_hit() {
+    let count = |side, bigger_a, buttons| {
+        let settings = PadSettings {
+            side,
+            bigger_a,
+            buttons,
+            ..PadSettings::default()
+        };
+        let count = settings.pad(SIZE).places.count();
+        assert_eq!(count, buttons.min(settings.most_in_line(SIZE)));
+        count
+    };
+    // 60 mm high and 120 mm wide, 8 mm for each.
+    assert_eq!(count(Side::Left, false, 10), 7);
+    assert_eq!(count(Side::Right, true, 10), 6);
+    assert_eq!(count(Side::Left, false, 5), 5);
+    assert_eq!(count(Side::Top, false, 10), 10);
+    assert_eq!(count(Side::Bottom, true, 10), 10);
+    let tiny = PadSize {
+        width_mm: 20.0,
+        height_mm: 10.0,
+    };
+    assert_eq!(PadSettings::default().most_in_line(tiny), 3);
+    let exact = PadSize {
+        width_mm: 120.0,
+        height_mm: 64.0,
+    };
+    assert_eq!(PadSettings::default().most_in_line(exact), 8);
 }

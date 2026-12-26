@@ -21,16 +21,23 @@ pub struct FreeButton {
 }
 
 /// As many as [`BUTTONS`] allows, none on top of another.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy)]
 pub struct FreeButtons {
     count: usize,
+    /// Only the first `count` mean anything.
     buttons: [FreeButton; MAX_BUTTONS],
+}
+
+impl PartialEq for FreeButtons {
+    fn eq(&self, other: &Self) -> bool {
+        self.all() == other.all()
+    }
 }
 
 impl FreeButtons {
     pub fn new(buttons: &[FreeButton]) -> Result<Self, &'static str> {
         if !BUTTONS.contains(&buttons.len()) {
-            return Err("needs 3 to 6 buttons");
+            return Err("needs 3 to 10 buttons");
         }
         for (index, button) in buttons.iter().enumerate() {
             let place = button.place;
@@ -58,7 +65,7 @@ impl FreeButtons {
     pub fn from_places(places: &Places, labels: &[PadButton; MAX_BUTTONS], size: PadSize) -> Self {
         let mut buttons = std::array::from_fn(|button| FreeButton {
             action: labels[button],
-            place: places.rect(button).unwrap_or_default().rounded(),
+            place: rounded_down(places.rect(button).unwrap_or_default()),
         });
         for button in &mut buttons {
             button.place = sized(button.place, button.place.width(), button.place.height());
@@ -196,6 +203,19 @@ fn sized(place: PadRect, width: f32, height: f32) -> PadRect {
         top,
         right: left + width,
         bottom: top + height,
+    }
+}
+
+/// To a tenth of a millimeter, always down: neighbors keep sharing their edge,
+/// and the last one does not reach past the touchpad.
+fn rounded_down(place: PadRect) -> PadRect {
+    // The hundredth keeps 8.0 from becoming 7.9 when it is stored as 7.999999.
+    let round = |mm: f32| (mm * 10.0 + 0.01).floor() / 10.0;
+    PadRect {
+        left: round(place.left),
+        top: round(place.top),
+        right: round(place.right),
+        bottom: round(place.bottom),
     }
 }
 

@@ -82,6 +82,10 @@ pub struct Pad {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "there is one, and it is copied rarely"
+)]
 pub enum Shape {
     /// A round joystick in a square.
     Joystick,

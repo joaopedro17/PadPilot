@@ -2,8 +2,8 @@
 
 use serde::Deserialize;
 
-use crate::fingers::{ButtonLine, MAX_BUTTONS, Side};
-use crate::free_buttons::FreeButtons;
+use crate::fingers::{BIGGER, ButtonLine, MAX_BUTTONS, Side};
+use crate::free_buttons::{FreeButtons, SIDE_MM};
 use crate::gamepad::PadButton;
 use crate::overlay::layout::Pad;
 use crate::stick::StickSettings;
@@ -77,7 +77,8 @@ pub struct PadSettings {
     /// still where the line has them.
     pub free: Option<FreeButtons>,
     pub side: Side,
-    /// Within [`BUTTONS`].
+    /// Within [`BUTTONS`]. A line shows fewer where they do not fit: see
+    /// [`PadSettings::most_in_line`].
     pub buttons: usize,
     /// Within [`LINE_WIDTH_MM`].
     pub line_width_mm: f32,
@@ -96,7 +97,7 @@ impl Default for PadSettings {
             placement: Placement::Line,
             free: None,
             side: Side::Left,
-            buttons: MAX_BUTTONS,
+            buttons: 6,
             line_width_mm: 16.0,
             bigger_a: false,
             press: Press::Tap,
@@ -132,15 +133,16 @@ impl PadSettings {
 
     fn line(&self, size: PadSize) -> Pad {
         let mut labels = self.actions;
-        labels.rotate_left(self.first_shown());
-        let a = labels[..self.shown()]
+        let shown = self.shown(size);
+        labels.rotate_left(first_shown(shown));
+        let a = labels[..shown]
             .iter()
             .position(|&label| label == PadButton::A);
         Pad {
             size,
             places: ButtonLine {
                 side: self.side,
-                buttons: self.shown(),
+                buttons: shown,
                 width_mm: self.line_width_mm,
                 bigger: a.filter(|_| self.bigger_a),
             }
@@ -158,21 +160,56 @@ impl PadSettings {
             self.free = Some(free);
             return;
         }
-        if button >= self.shown() {
+        let shown = self.shown(size);
+        if button >= shown {
             return;
         }
-        let button = self.first_shown() + button;
+        let button = first_shown(shown) + button;
         if let Some(other) = self.actions.iter().position(|&taken| taken == action) {
             self.actions[other] = self.actions[button];
         }
         self.actions[button] = action;
     }
 
-    fn shown(&self) -> usize {
-        self.buttons.min(MAX_BUTTONS)
+    /// How many buttons a line on this edge has room for, none of them
+    /// smaller than a free button can be.
+    pub fn most_in_line(&self, size: PadSize) -> usize {
+        let length = match self.side {
+            Side::Left | Side::Right => size.height_mm,
+            Side::Top | Side::Bottom => size.width_mm,
+        };
+        let extra = if self.bigger_a { BIGGER - 1.0 } else { 0.0 };
+        let fit = (length / SIDE_MM.start() - extra) as usize;
+        fit.clamp(*BUTTONS.start(), *BUTTONS.end())
     }
 
-    fn first_shown(&self) -> usize {
-        (MAX_BUTTONS - self.shown()).div_ceil(2)
+    fn shown(&self, size: PadSize) -> usize {
+        self.buttons.min(self.most_in_line(size))
     }
+}
+
+/// The ones shown are in the middle of the full line.
+fn first_shown(shown: usize) -> usize {
+    (MAX_BUTTONS - shown).div_ceil(2)
+}
+
+/// The full line for a file that has these actions: all of them, or the six
+/// that were the most before 1.0.0 was released. Those stay in the middle,
+/// and the rest do something the six do not.
+pub fn full_line(actions: &[PadButton]) -> Option<[PadButton; MAX_BUTTONS]> {
+    if let Ok(all) = actions.try_into() {
+        return Some(all);
+    }
+    let middle: &[PadButton; 6] = actions.try_into().ok()?;
+    let first = first_shown(middle.len());
+    let shown = first..first + middle.len();
+    let mut line = PadButton::DEFAULT_LINE;
+    line[shown.clone()].copy_from_slice(middle);
+    for index in (0..MAX_BUTTONS).filter(|index| !shown.contains(index)) {
+        if middle.contains(&line[index]) {
+            let unused = |action: &PadButton| !line.contains(action);
+            line[index] = PadButton::ALL.into_iter().find(unused)?;
+        }
+    }
+    Some(line)
 }

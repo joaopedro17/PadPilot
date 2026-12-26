@@ -1,7 +1,7 @@
 //! Buttons the user puts anywhere on the touchpad.
 
 use padpilot_core::action_rpg::{PadSettings, Placement};
-use padpilot_core::fingers::{Area, PadRect, Side};
+use padpilot_core::fingers::{Area, MAX_BUTTONS, PadRect, Side};
 use padpilot_core::free_buttons::{FreeButton, FreeButtons};
 use padpilot_core::gamepad::PadButton::{self, *};
 use padpilot_core::stick::Point;
@@ -162,7 +162,7 @@ fn a_touchpad_without_enough_room_still_lets_buttons_change() {
 #[test]
 fn an_added_button_finds_room_at_an_edge_and_does_something_new() {
     let mut free = three();
-    for count in 4..=6 {
+    for count in 4..=MAX_BUTTONS {
         assert!(free.add(SIZE));
         let added = free.all()[count - 1];
         assert_eq!(free.all().len(), count);
@@ -307,4 +307,70 @@ fn buttons_that_share_an_edge_do_not_overlap() {
         let place = square(B, nearer(left), nearer(top), 10.0).place;
         assert!(middle.overlaps(&place), "{place:?}");
     }
+}
+
+#[test]
+fn any_line_can_be_made_free_and_saved_keeping_the_file() {
+    use padpilot_core::config::{Config, TEMPLATE};
+    for height_mm in [55.3, 64.0, 75.836, 80.04] {
+        let size = PadSize {
+            width_mm: 122.754,
+            height_mm,
+        };
+        for side in [Side::Left, Side::Right, Side::Top, Side::Bottom] {
+            for buttons in 3..=MAX_BUTTONS {
+                for bigger_a in [false, true] {
+                    let mut config = Config::default();
+                    let pad = &mut config.action_rpg;
+                    (pad.side, pad.buttons, pad.bigger_a) = (side, buttons, bigger_a);
+                    let free = pad.free_buttons(size);
+                    pad.placement = Placement::Free;
+                    pad.free = Some(free);
+                    let mine = format!("# my notes\n{TEMPLATE}");
+                    let text = config.write_into(&mine);
+                    let read = Config::parse(&text);
+                    assert_eq!(read.unwrap(), config, "{height_mm} {side:?} {buttons}");
+                    assert!(text.starts_with("# my notes"), "{side:?} {buttons}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_removed_button_is_forgotten() {
+    let mut free = three();
+    assert!(free.add(SIZE));
+    assert_ne!(free, three());
+    assert!(free.remove(3));
+    assert_eq!(free, three());
+}
+
+#[test]
+fn six_large_buttons_leave_room_for_four_more() {
+    let size = PadSize {
+        width_mm: 120.0,
+        height_mm: 75.0,
+    };
+    let large = |action, left, top| {
+        let place = PadRect {
+            left,
+            top,
+            right: left + 20.0,
+            bottom: top + 28.0,
+        };
+        FreeButton { action, place }
+    };
+    let mut free = FreeButtons::new(&[
+        large(B, 0.0, 15.0),
+        large(X, 0.0, 45.0),
+        large(A, 20.0, 47.0),
+        large(Y, 40.0, 47.0),
+        large(DpadLeft, 60.0, 45.0),
+        large(DpadRight, 75.0, 17.0),
+    ])
+    .unwrap();
+    while free.add(size) {}
+    assert_eq!(free.all().len(), MAX_BUTTONS);
+    assert!(free.places(size).has_room(40.0, 30.0));
 }

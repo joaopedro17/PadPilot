@@ -86,10 +86,17 @@ pub fn layout(ui: &mut egui::Ui, config: &mut Config, preview: &mut Preview) {
 
     heading(ui, "How many buttons");
     ui.horizontal(|ui| {
-        for buttons in BUTTONS {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        let most = pad.most_in_line(size);
+        let mut chosen = pad.buttons.min(most);
+        let before = chosen;
+        for buttons in *BUTTONS.start()..=most {
             let picture = with(&|pad| pad.buttons = buttons);
             let text = buttons.to_string();
-            pictures::choice(ui, 4, &mut pad.buttons, buttons, &text, &picture);
+            pictures::choice(ui, BUTTONS.count(), &mut chosen, buttons, &text, &picture);
+        }
+        if chosen != before {
+            pad.buttons = chosen;
         }
     });
 
