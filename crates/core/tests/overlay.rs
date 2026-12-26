@@ -38,13 +38,13 @@ fn joystick_area_never_gets_smaller_than_the_minimum() {
 }
 
 #[test]
-fn buttons_sit_at_the_right_of_the_title_bar_in_order() {
+fn menu_and_view_sit_at_the_left_of_the_title_bar_and_the_rest_at_the_right() {
     let layout = Layout::new(240.0, 1.0);
     let lefts: Vec<i32> = Button::ALL
         .iter()
         .map(|&b| layout.button_rect(b).left)
         .collect();
-    assert_eq!(lefts, [112, 144, 176, 208]);
+    assert_eq!(lefts, [0, 32, 112, 144, 176, 208]);
     for button in Button::ALL {
         let rect = layout.button_rect(button);
         assert_eq!((rect.right - rect.left, rect.top, rect.bottom), (32, 0, 32));
@@ -56,7 +56,7 @@ fn buttons_sit_at_the_right_of_the_title_bar_in_order() {
 #[test]
 fn the_rest_of_the_title_bar_is_the_drag_area() {
     let layout = Layout::new(240.0, 1.0);
-    assert_eq!(layout.region_at(0, 0), Region::DragArea);
+    assert_eq!(layout.region_at(64, 0), Region::DragArea);
     assert_eq!(layout.region_at(111, 31), Region::DragArea);
 }
 
@@ -160,9 +160,11 @@ fn touch(overlay: &mut Overlay, x: f32, y: f32) -> Option<GamepadState> {
     overlay.contact(Contact::Touching(Point { x, y }))
 }
 
-const EVERYWHERE: [Region; 8] = [
+const EVERYWHERE: [Region; 10] = [
     Region::DragArea,
     Region::ResizeHandle,
+    Region::Button(Button::Menu),
+    Region::Button(Button::View),
     Region::Button(Button::Opacity),
     Region::Button(Button::Settings),
     Region::Button(Button::Minimize),
@@ -376,7 +378,7 @@ fn the_joystick_and_the_title_bar_are_solid() {
     let image = render(Mode::Normal, Deflection::NEUTRAL);
     assert_eq!(image.alpha(120, 152), 255);
     assert_eq!(image.alpha(20, 152), 255);
-    assert!(image.alpha(60, 16) > 200);
+    assert!(image.alpha(88, 16) > 200);
 }
 
 #[test]
@@ -420,13 +422,13 @@ fn joystick_mode_highlights_the_ring_and_fades_the_title_bar() {
     assert!(b > r + 60, "active ring should be blue, got r={r} b={b}");
     let [_, r, _, b] = normal.at(ring.0, ring.1);
     assert!(b < r + 30, "normal ring should be gray, got r={r} b={b}");
-    assert!(active.alpha(60, 16) + 80 < normal.alpha(60, 16));
+    assert!(active.alpha(88, 16) + 80 < normal.alpha(88, 16));
 }
 
 #[test]
 fn title_bar_shows_an_icon_on_every_button() {
     let image = render(Mode::Normal, Deflection::NEUTRAL);
-    let background = image.at(60, 16);
+    let background = image.at(88, 16);
     for button in Button::ALL {
         let rect = image.layout.button_rect(button);
         let drawn = (rect.left..rect.right)
@@ -538,8 +540,8 @@ fn the_circle_edge_is_measured_from_pixel_centers_on_every_side() {
 #[test]
 fn the_title_bar_ends_exactly_at_its_height() {
     let layout = Layout::new(240.0, 1.0);
-    assert_eq!(layout.region_at(5, 31), Region::DragArea);
-    assert_eq!(layout.region_at(5, 32), Region::Outside);
+    assert_eq!(layout.region_at(70, 31), Region::DragArea);
+    assert_eq!(layout.region_at(70, 32), Region::Outside);
 }
 
 #[test]

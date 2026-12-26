@@ -7,7 +7,10 @@ use super::layout::{Button, Pad, Region};
 use super::paint::{Light, Touches};
 use crate::action_rpg::Press;
 use crate::fingers::{Finger, Job, Phase};
-use crate::gamepad::{GamepadState, PadButton, action_rpg_state, racing_state};
+use crate::gamepad::{
+    GamepadState, MenuButton, PadButton, action_rpg_state, menu_state, racing_state,
+};
+use crate::menu_buttons::MenuButtons;
 use crate::presses::Presses;
 use crate::stick::{Contact, Deflection, Stick, StickSettings};
 use crate::taps::Taps;
@@ -47,6 +50,8 @@ pub struct Overlay {
     /// In action RPGs: the pad and what is pressed on it.
     pad: Option<(Pad, Presses)>,
     taps: Taps,
+    /// Never pressed in joystick mode.
+    menu: MenuButtons,
 }
 
 impl Overlay {
@@ -56,6 +61,7 @@ impl Overlay {
             stick: Stick::new(settings),
             pad: None,
             taps: Taps::default(),
+            menu: MenuButtons::default(),
         }
     }
 
@@ -89,6 +95,7 @@ impl Overlay {
             Mode::Joystick => Mode::Normal,
         };
         self.release();
+        self.menu.release();
         Some(self.mode)
     }
 
@@ -146,6 +153,42 @@ impl Overlay {
             (Mode::Normal, Region::Button(Button::Close)) => Some(Command::Close),
             _ => None,
         }
+    }
+
+    /// The left button went down. On Menu or View, in normal mode, returns
+    /// what the controller should report.
+    pub fn menu_down(&mut self, region: Region, now: Instant) -> Option<GamepadState> {
+        let button = menu_button(region).filter(|_| self.mode == Mode::Normal);
+        self.menu.down(button, now).then(|| self.menu_state())
+    }
+
+    /// The left button came up. Returns whether it had gone down on Menu or
+    /// View: then it is not a click on whatever is under it now.
+    pub fn menu_up(&mut self) -> bool {
+        self.menu.up()
+    }
+
+    /// Follows the mouse while Menu or View is pressed. `held_over`: what the
+    /// cursor is on while the left button is down; `None` once it is up.
+    /// Returns what the controller should report when the press ended.
+    pub fn menu_tick(&mut self, held_over: Option<Region>, now: Instant) -> Option<GamepadState> {
+        self.menu
+            .tick(held_over.and_then(menu_button), now)
+            .then(|| self.menu_state())
+    }
+
+    /// Releases Menu or View at once. Returns what the controller should
+    /// report if one was pressed.
+    pub fn release_menu(&mut self) -> Option<GamepadState> {
+        self.menu.release().then(|| self.menu_state())
+    }
+
+    pub fn menu_pressed(&self) -> Option<MenuButton> {
+        self.menu.pressed()
+    }
+
+    fn menu_state(&self) -> GamepadState {
+        menu_state(self.menu.pressed())
     }
 
     /// Feeds the touchpad to the stick. Returns what the controller should
@@ -235,5 +278,12 @@ impl Overlay {
         self.pad.as_ref()?;
         let pressed = self.buttons_with(Light::Pressed);
         Some(action_rpg_state(self.stick.output(), pressed))
+    }
+}
+
+fn menu_button(region: Region) -> Option<MenuButton> {
+    match region {
+        Region::Button(button) => button.menu_button(),
+        _ => None,
     }
 }

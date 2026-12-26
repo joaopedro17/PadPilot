@@ -2,7 +2,7 @@
 //! joystick or a picture of the touchpad. All results are in physical pixels.
 
 use crate::fingers::{MAX_BUTTONS, Places};
-use crate::gamepad::PadButton;
+use crate::gamepad::{MenuButton, PadButton};
 use crate::touchpad::PadSize;
 
 /// Sizes at 100% display scaling.
@@ -20,9 +20,12 @@ const GRIP_SIZE: f32 = 20.0;
 /// Each notch of scrolling changes the size by this factor.
 const SCROLL_GROWTH: f32 = 1.1;
 
-/// Title bar buttons, left to right.
+/// Title bar buttons, left to right: the controller's at the far left, the
+/// window's at the far right, and room to drag the window between them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Button {
+    Menu,
+    View,
     Opacity,
     Settings,
     Minimize,
@@ -30,12 +33,23 @@ pub enum Button {
 }
 
 impl Button {
-    pub const ALL: [Button; 4] = [
+    pub const ALL: [Button; 6] = [
+        Button::Menu,
+        Button::View,
         Button::Opacity,
         Button::Settings,
         Button::Minimize,
         Button::Close,
     ];
+
+    /// The controller button it presses, if it is one.
+    pub fn menu_button(self) -> Option<MenuButton> {
+        match self {
+            Self::Menu => Some(MenuButton::Menu),
+            Self::View => Some(MenuButton::View),
+            Self::Opacity | Self::Settings | Self::Minimize | Self::Close => None,
+        }
+    }
 }
 
 /// What lies under a point of the window.
@@ -208,8 +222,12 @@ impl Layout {
     }
 
     pub fn button_rect(&self, button: Button) -> Rect {
-        let from_right = (Button::ALL.len() - button as usize) as i32;
-        let left = self.width - from_right * self.button;
+        let index = button as usize;
+        let left = if button.menu_button().is_some() {
+            index as i32 * self.button
+        } else {
+            self.width - (Button::ALL.len() - index) as i32 * self.button
+        };
         Rect {
             left,
             top: 0,
@@ -245,11 +263,13 @@ impl Layout {
             return Region::Outside;
         }
         if y < self.bar {
-            let buttons_left = self.button_rect(Button::ALL[0]).left;
-            return match usize::try_from((x - buttons_left).div_euclid(self.button)) {
-                Ok(index) => Region::Button(Button::ALL[index]),
-                Err(_) => Region::DragArea,
-            };
+            return Button::ALL
+                .into_iter()
+                .find(|&button| {
+                    let rect = self.button_rect(button);
+                    (rect.left..rect.right).contains(&x)
+                })
+                .map_or(Region::DragArea, Region::Button);
         }
         let grip = self.grip_rect();
         if x >= grip.left && y >= grip.top {
