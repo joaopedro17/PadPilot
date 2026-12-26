@@ -32,9 +32,9 @@ fn every_size_follows_display_scaling() {
 
 #[test]
 fn joystick_area_never_gets_smaller_than_the_minimum() {
-    assert_eq!(Layout::new(50.0, 1.0).width(), 200);
-    assert_eq!(Layout::new(50.0, 2.0).width(), 400);
-    assert_eq!(Layout::new(f32::NAN, 1.0).width(), 200);
+    assert_eq!(Layout::new(50.0, 1.0).width(), 232);
+    assert_eq!(Layout::new(50.0, 2.0).width(), 464);
+    assert_eq!(Layout::new(f32::NAN, 1.0).width(), 232);
 }
 
 #[test]
@@ -83,7 +83,7 @@ fn points_off_the_window_are_outside() {
 
 #[test]
 fn the_resize_handle_sits_in_the_bottom_right_corner_outside_the_circle() {
-    for (side, scale) in [(200.0, 1.0), (240.0, 1.0), (333.0, 1.25), (500.0, 2.0)] {
+    for (side, scale) in [(232.0, 1.0), (240.0, 1.0), (333.0, 1.25), (500.0, 2.0)] {
         let layout = Layout::new(side, scale);
         let grip = layout.grip_rect();
         assert_eq!((grip.right, grip.bottom), (layout.width(), layout.height()));
@@ -103,7 +103,7 @@ fn the_resize_handle_sits_in_the_bottom_right_corner_outside_the_circle() {
 #[test]
 fn the_joystick_side_is_reported_at_100_percent_scaling() {
     assert_eq!(Layout::new(300.0, 1.5).size(), 300.0);
-    assert_eq!(Layout::new(120.0, 1.0).size(), 200.0);
+    assert_eq!(Layout::new(120.0, 1.0).size(), 232.0);
 }
 
 #[test]
@@ -112,7 +112,7 @@ fn dragging_the_corner_sizes_the_square_by_the_farther_direction() {
     let bar = layout.title_bar_height();
     assert_eq!(layout.size_for_corner(400, bar + 300), 320.0);
     assert_eq!(layout.size_for_corner(300, bar + 400), 320.0);
-    assert_eq!(layout.size_for_corner(10, 10), 200.0);
+    assert_eq!(layout.size_for_corner(10, 10), 232.0);
 }
 
 #[test]
@@ -121,12 +121,12 @@ fn scrolling_grows_and_shrinks_the_joystick_by_a_tenth_per_notch() {
     assert!((layout.size_after_scroll(1.0) - 330.0).abs() < 1e-3);
     assert!((layout.size_after_scroll(-1.0) - 300.0 / 1.1).abs() < 1e-3);
     assert!((layout.size_after_scroll(0.5) - 300.0 * 1.1f32.sqrt()).abs() < 1e-3);
-    assert_eq!(Layout::new(200.0, 1.0).size_after_scroll(-3.0), 200.0);
+    assert_eq!(Layout::new(232.0, 1.0).size_after_scroll(-3.0), 232.0);
 }
 
 #[test]
 fn cursor_cage_is_centered_and_entirely_on_the_joystick() {
-    for (side, scale) in [(200.0, 1.0), (240.0, 1.0), (333.0, 1.25), (500.0, 2.0)] {
+    for (side, scale) in [(232.0, 1.0), (240.0, 1.0), (333.0, 1.25), (500.0, 2.0)] {
         let layout = Layout::new(side, scale);
         let cage = layout.cursor_cage();
         for (x, y) in [
@@ -546,7 +546,7 @@ fn the_title_bar_ends_exactly_at_its_height() {
 
 #[test]
 fn cursor_cage_keeps_a_pixel_to_spare_inside_the_circle() {
-    for (side, scale) in [(200.0, 1.0), (240.0, 1.0), (333.0, 1.25), (500.0, 2.0)] {
+    for (side, scale) in [(232.0, 1.0), (240.0, 1.0), (333.0, 1.25), (500.0, 2.0)] {
         let layout = Layout::new(side, scale);
         let cage = layout.cursor_cage();
         assert_eq!(

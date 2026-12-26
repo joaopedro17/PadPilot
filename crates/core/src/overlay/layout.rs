@@ -8,7 +8,8 @@ use crate::touchpad::PadSize;
 /// Sizes at 100% display scaling.
 const TITLE_BAR_HEIGHT: f32 = 32.0;
 const BUTTON_SIZE: f32 = 32.0;
-pub const MIN_JOYSTICK_SIDE: f32 = 200.0;
+/// Leaves room to drag the window between the title bar buttons.
+pub const MIN_JOYSTICK_SIDE: f32 = 232.0;
 pub const DEFAULT_JOYSTICK_SIDE: f32 = 240.0;
 pub const MIN_PAD_WIDTH: f32 = 240.0;
 pub const DEFAULT_PAD_WIDTH: f32 = 360.0;

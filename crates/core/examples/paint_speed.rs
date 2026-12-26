@@ -19,7 +19,7 @@ fn main() -> std::io::Result<()> {
     let layout = if args.iter().any(|arg| arg == "pad") {
         Layout::pad(PadSettings::default().pad(PadSize::TYPICAL), 360.0, 1.25)
     } else {
-        Layout::new(200.0, 1.25)
+        Layout::new(232.0, 1.25)
     };
     let (width, height) = (layout.width() as usize, layout.height() as usize);
     let mut painter = Painter::new(layout);

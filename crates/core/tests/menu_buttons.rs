@@ -238,7 +238,7 @@ fn a_freeze_outside_joystick_mode_makes_the_watchdog_end_the_app() {
 }
 
 #[test]
-fn every_button_fits_at_the_smallest_size_with_some_bar_left() {
+fn at_the_smallest_size_more_than_a_button_of_bar_is_left_to_drag() {
     let pad = PadSettings::default().pad(PadSize::TYPICAL);
     for scale in [1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 3.0] {
         for layout in [Layout::new(0.0, scale), Layout::pad(pad, 0.0, scale)] {
@@ -246,7 +246,8 @@ fn every_button_fits_at_the_smallest_size_with_some_bar_left() {
             let opacity = layout.button_rect(Button::Opacity);
             assert_eq!(layout.button_rect(Button::Menu).left, 0);
             assert_eq!(layout.button_rect(Button::Menu).right, view.left);
-            assert!(view.right < opacity.left, "scale {scale}");
+            let free = (opacity.left - view.right) as f32 / scale;
+            assert!(free >= 38.0, "{free} at scale {scale}");
             assert_eq!(layout.region_at(view.right, 0), Region::DragArea);
             assert_eq!(layout.region_at(opacity.left - 1, 0), Region::DragArea);
         }

@@ -67,7 +67,7 @@ fn a_damaged_file_never_gives_an_unusable_window() {
     );
     let state = WindowState::parse("x = 10\njoystick_side = 50\nopacity = 0.01\n");
     assert_eq!(state.position, None);
-    assert_eq!(state.joystick_side, 200.0);
+    assert_eq!(state.joystick_side, 232.0);
     assert_eq!(state.opacity, Opacity::new(0.2));
     let state = WindowState::parse("joystick_side = nan\nopacity = nan\n");
     assert_eq!(state.joystick_side, DEFAULT_JOYSTICK_SIDE);
