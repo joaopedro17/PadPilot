@@ -95,6 +95,10 @@ In normal mode (ring not blue):
 - The title bar buttons: **opacity** (each click steps 100% → 80% → … → 20% → 100%;
   it never gets invisible), **settings**, **minimize**, **close**.
 
+- At the left of the title bar, **Menu** (three lines) and **View** (two windows) are the
+  controller's buttons of the same name, Start and Back on older ones, for opening the
+  game's menus. They stay pressed while you hold the click, and work in normal mode only.
+
 Position, size and opacity are remembered. The window never takes focus away from the
 game. In joystick mode the buttons, moving and resizing are switched off, and taps and
 clicks are ignored, so a stray tap cannot close or move it.

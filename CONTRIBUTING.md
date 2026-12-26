@@ -31,6 +31,7 @@ crates/
     src/fingers.rs       every finger and its job: the character, a button, or none
     src/free_buttons.rs  buttons placed by the user, and what keeps them apart
     src/presses.rs       fingers on the buttons → presses (tap, double tap, slide and lift)
+    src/menu_buttons.rs  Menu and View in the title bar, held with the mouse
     src/taps.rs          which right-clicks come from playing and are ignored
     src/action_rpg.rs    the settings of the Action RPG game type
     src/gamepad.rs       stick and buttons → controller, for each game type
@@ -130,6 +131,8 @@ change must never weaken these:
   running the character. Fingers the touchpad stops reporting count as lifted.
 - Leaving joystick mode, for any reason, frees the cursor and returns the controller
   to neutral.
+- Menu and View, the controller buttons in the title bar, are released when the click ends,
+  the cursor leaves them, joystick mode starts, or the window is minimized or closed.
 - Joystick mode ends when the game closes or another window comes to the front.
 - The watchdog frees the cursor and ends PadPilot when the heartbeat stops. Anything
   that can block the window's thread for long (file access, waiting on another
